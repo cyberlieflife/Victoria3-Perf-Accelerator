@@ -25,10 +25,9 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   identity without modifying the executable.
 - `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression functions against
   validated `.pdata` function boundaries.
-- An optional deflate bridge records compression calls through x64 function detours
-  and can route validated level `1` streams through zlib-ng 2.3.3 without changing
-  save formats. It remains disabled by default until a live Victoria 3 save/load
-  round trip is verified.
+- An optional zlib bridge can route validated level `1` compression and decompression
+  streams through zlib-ng 2.3.3 without changing save formats. It remains disabled by
+  default until a live Victoria 3 save/load round trip is verified.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
@@ -76,8 +75,9 @@ Restore the backed-up `version.dll` when the installation replaced a third-party
 `plugins\vic3_perf_accel.ini` controls every feature. Set `enabled = 0` for a complete
 runtime bypass. File metadata caching and sequential read hints end automatically after
 the startup window. Compression observation is controlled by
-`[compression] observe`. The zlib-ng path requires `canary = 1` and only accepts
-streams whose compression level matches `canary_level`.
+`[compression] observe`. The zlib-ng path requires `canary = 1`, accepts compression
+streams whose level matches `canary_level`, and accepts validated zlib 1.2.11
+decompression streams.
 
 ## Verification
 
