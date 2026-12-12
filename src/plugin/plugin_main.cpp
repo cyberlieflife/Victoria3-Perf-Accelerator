@@ -1,6 +1,8 @@
 #include "common/logger.h"
+#include "common/iat_hook.h"
 #include "common/pe_image.h"
 #include "common/win32_utils.h"
+#include "plugin/telemetry.h"
 #include "plugin/process_tune.h"
 #include "plugin/task_scheduler.h"
 #include "plugin/startup_vfs.h"
@@ -10,6 +12,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <iterator>
 #include <string>
@@ -25,6 +28,22 @@ HANDLE g_telemetry_thread = nullptr;
 volatile LONG g_initializing = 0;
 DWORD g_main_thread_id = 0;
 bool g_ready = false;
+vic3::hook::IatHookManager g_sync_hooks;
+
+using EnterCriticalSectionFn = void(WINAPI*)(LPCRITICAL_SECTION);
+using SwitchToThreadFn = BOOL(WINAPI*)();
+EnterCriticalSectionFn g_original_enter_critical_section = nullptr;
+SwitchToThreadFn g_original_switch_to_thread = nullptr;
+
+void WINAPI HookEnterCriticalSection(LPCRITICAL_SECTION section) {
+    g_original_enter_critical_section(section);
+    vic3::telemetry::RecordCriticalSectionEntry();
+}
+
+BOOL WINAPI HookSwitchToThread() {
+    vic3::telemetry::RecordSwitchThreadCall();
+    return g_original_switch_to_thread();
+}
 
 DWORD WINAPI SchedulerTotalsThread(void*);
 
@@ -251,6 +270,24 @@ void InitializePlugin() {
         static_cast<unsigned>(compression_status.mode), canary_level,
         compression_status.resolved, compression_status.installed);
 
+    const bool observe_sync =
+        ProfileBool(ini_path, L"telemetry", L"sync_counters", false);
+    bool enter_hooked = false;
+    bool switch_hooked = false;
+    if (observe_sync) {
+        enter_hooked = g_sync_hooks.Install(
+            GetModuleHandleW(nullptr), L"kernel32.dll", "EnterCriticalSection",
+            reinterpret_cast<void*>(&HookEnterCriticalSection),
+            reinterpret_cast<void**>(&g_original_enter_critical_section));
+        switch_hooked = g_sync_hooks.Install(
+            GetModuleHandleW(nullptr), L"kernel32.dll", "SwitchToThread",
+            reinterpret_cast<void*>(&HookSwitchToThread),
+            reinterpret_cast<void**>(&g_original_switch_to_thread));
+    }
+    vic3::logging::WriteFormat(
+        "INFO", "sync counters=%u enter=%u switch=%u", observe_sync,
+        enter_hooked, switch_hooked);
+
     g_ready = true;
     g_telemetry_thread = CreateThread(nullptr, 0, &SchedulerTotalsThread,
                                       nullptr, 0, nullptr);
@@ -282,6 +319,7 @@ void ShutdownPlugin() {
         scheduler_status.low_priority_task_threads,
         scheduler_status.background_priority_lowered);
     vic3::zlib::StopBridge();
+    g_sync_hooks.Uninstall();
     vic3::scheduler::Shutdown();
     vic3::vfs::Shutdown();
     vic3::process::Shutdown();

@@ -15,6 +15,8 @@ std::atomic<std::uint64_t> g_directory_listing_stores{0};
 std::atomic<std::uint64_t> g_directory_listing_fallbacks{0};
 std::atomic<std::uint64_t> g_sequential_read_hints{0};
 std::atomic<std::uint64_t> g_large_fetch_hints{0};
+std::atomic<std::uint64_t> g_critical_section_entries{0};
+std::atomic<std::uint64_t> g_switch_thread_calls{0};
 
 }  // namespace
 
@@ -54,6 +56,14 @@ void RecordLargeFetchHint() {
     g_large_fetch_hints.fetch_add(1, std::memory_order_relaxed);
 }
 
+void RecordCriticalSectionEntry() {
+    g_critical_section_entries.fetch_add(1, std::memory_order_relaxed);
+}
+
+void RecordSwitchThreadCall() {
+    g_switch_thread_calls.fetch_add(1, std::memory_order_relaxed);
+}
+
 Snapshot GetSnapshot() {
     return Snapshot{
         g_attribute_cache_hits.load(std::memory_order_relaxed),
@@ -65,6 +75,8 @@ Snapshot GetSnapshot() {
         g_directory_listing_fallbacks.load(std::memory_order_relaxed),
         g_sequential_read_hints.load(std::memory_order_relaxed),
         g_large_fetch_hints.load(std::memory_order_relaxed),
+        g_critical_section_entries.load(std::memory_order_relaxed),
+        g_switch_thread_calls.load(std::memory_order_relaxed),
     };
 }
 

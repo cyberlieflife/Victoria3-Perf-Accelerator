@@ -180,24 +180,40 @@ bool CheckTelemetry() {
         std::fprintf(stderr, "telemetry export is missing\n");
         return false;
     }
-    vic3::telemetry::Snapshot snapshot{};
-    get_telemetry(&snapshot);
+    vic3::telemetry::Snapshot before{};
+    get_telemetry(&before);
+    CRITICAL_SECTION sync_probe{};
+    InitializeCriticalSection(&sync_probe);
+    EnterCriticalSection(&sync_probe);
+    LeaveCriticalSection(&sync_probe);
+    DeleteCriticalSection(&sync_probe);
+    SwitchToThread();
+    vic3::telemetry::Snapshot after{};
+    get_telemetry(&after);
     std::printf(
         "telemetry attribute=%llu/%llu directory=%llu/%llu listing=%llu/%llu/%llu "
-        "sequential=%llu large_fetch=%llu\n",
-        static_cast<unsigned long long>(snapshot.attribute_cache_hits),
-        static_cast<unsigned long long>(snapshot.attribute_cache_misses),
-        static_cast<unsigned long long>(snapshot.directory_miss_hits),
-        static_cast<unsigned long long>(snapshot.directory_miss_misses),
-        static_cast<unsigned long long>(snapshot.directory_listing_hits),
-        static_cast<unsigned long long>(snapshot.directory_listing_stores),
-        static_cast<unsigned long long>(snapshot.directory_listing_fallbacks),
-        static_cast<unsigned long long>(snapshot.sequential_read_hints),
-        static_cast<unsigned long long>(snapshot.large_fetch_hints));
-    return snapshot.attribute_cache_hits != 0 && snapshot.attribute_cache_misses != 0 &&
-           snapshot.directory_miss_hits != 0 && snapshot.directory_miss_misses != 0 &&
-           snapshot.directory_listing_hits != 0 && snapshot.directory_listing_stores != 0 &&
-           snapshot.sequential_read_hints != 0 && snapshot.large_fetch_hints != 0;
+        "sequential=%llu large_fetch=%llu sync=%llu/%llu\n",
+        static_cast<unsigned long long>(after.attribute_cache_hits),
+        static_cast<unsigned long long>(after.attribute_cache_misses),
+        static_cast<unsigned long long>(after.directory_miss_hits),
+        static_cast<unsigned long long>(after.directory_miss_misses),
+        static_cast<unsigned long long>(after.directory_listing_hits),
+        static_cast<unsigned long long>(after.directory_listing_stores),
+        static_cast<unsigned long long>(after.directory_listing_fallbacks),
+        static_cast<unsigned long long>(after.sequential_read_hints),
+        static_cast<unsigned long long>(after.large_fetch_hints),
+        static_cast<unsigned long long>(after.critical_section_entries),
+        static_cast<unsigned long long>(after.switch_thread_calls));
+    const bool base_counters =
+        after.attribute_cache_hits != 0 && after.attribute_cache_misses != 0 &&
+        after.directory_miss_hits != 0 && after.directory_miss_misses != 0 &&
+        after.directory_listing_hits != 0 && after.directory_listing_stores != 0 &&
+        after.sequential_read_hints != 0 && after.large_fetch_hints != 0;
+    const bool sync_enabled = before.critical_section_entries != 0;
+    const bool sync_progress =
+        after.critical_section_entries > before.critical_section_entries &&
+        after.switch_thread_calls > before.switch_thread_calls;
+    return base_counters && (!sync_enabled || sync_progress);
 }
 
 bool CheckCompressionTelemetry() {

@@ -22,8 +22,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
 - The process requests a 1 ms timer period and disables Windows execution-speed
   throttling.
 - Named normal and low-priority task threads receive separate P-core and E-core
-  placement on every SMT lane. The derived normal budget remains physical-core based
-  at `P + E / 2` on hybrid CPUs. Low-priority workers are capped at `BELOW_NORMAL`.
+  placement on every SMT lane. Normal task workers use the P-core logic lanes after
+  the first, and low-priority workers are capped at `BELOW_NORMAL`.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
   identity without modifying the executable.
 - `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression and decompression
@@ -82,7 +82,8 @@ runtime bypass. File metadata caching and sequential read hints end automaticall
 the startup window. Compression observation is controlled by
 `[compression] observe`. Task-thread placement is controlled by
 `[process] steer_worker_threads`, `worker_thread_cap`, `normal_task_threads`, and
-`low_priority_task_threads`. The zlib-ng path requires
+`low_priority_task_threads`. `[telemetry] sync_counters = 1` enables the default-off
+atomic counters for critical-section entries and thread yields. The zlib-ng path requires
 `canary = 1`, accepts compression streams whose level matches `canary_level`, and
 accepts validated zlib 1.2.11 decompression streams.
 
