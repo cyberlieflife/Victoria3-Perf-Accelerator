@@ -54,7 +54,7 @@ vic3::hook::FunctionHookManager g_hooks;
 Mode g_mode = Mode::disabled;
 int g_canary_level = -1;
 std::mutex g_native_streams_mutex;
-std::unordered_map<void*, std::unique_ptr<NativeAdapter>> g_native_streams;
+std::unordered_map<void*, std::shared_ptr<NativeAdapter>> g_native_streams;
 DeflateInit2Fn g_original_init2 = nullptr;
 DeflateFn g_original_deflate = nullptr;
 DeflateResetFn g_original_reset = nullptr;
@@ -77,15 +77,6 @@ void* g_hook_target_init2 = nullptr;
 void* g_hook_target_deflate = nullptr;
 void* g_hook_target_end = nullptr;
 #endif
-
-NativeAdapter* FindNativeAdapter(void* stream) {
-    if (stream == nullptr) {
-        return nullptr;
-    }
-    std::lock_guard lock(g_native_streams_mutex);
-    const auto iterator = g_native_streams.find(stream);
-    return iterator == g_native_streams.end() ? nullptr : iterator->second.get();
-}
 
 void SyncGameToNative(const GameStream& game, zng_stream& native) {
     native.next_in = game.next_in;
@@ -110,17 +101,32 @@ void SyncNativeToGame(const zng_stream& native, GameStream& game) {
     game.adler = native.adler;
 }
 
-void RegisterNativeStream(void* game_stream, std::unique_ptr<NativeAdapter> adapter) {
+void RegisterNativeStream(void* game_stream, std::shared_ptr<NativeAdapter> adapter) {
     std::lock_guard lock(g_native_streams_mutex);
     g_native_streams[game_stream] = std::move(adapter);
 }
 
-void RemoveNativeStream(void* game_stream) {
+std::shared_ptr<NativeAdapter> FindNativeStream(void* game_stream) {
     if (game_stream == nullptr) {
-        return;
+        return nullptr;
     }
     std::lock_guard lock(g_native_streams_mutex);
-    g_native_streams.erase(game_stream);
+    const auto iterator = g_native_streams.find(game_stream);
+    return iterator == g_native_streams.end() ? nullptr : iterator->second;
+}
+
+std::shared_ptr<NativeAdapter> TakeNativeStream(void* game_stream) {
+    if (game_stream == nullptr) {
+        return nullptr;
+    }
+    std::lock_guard lock(g_native_streams_mutex);
+    const auto iterator = g_native_streams.find(game_stream);
+    if (iterator == g_native_streams.end()) {
+        return nullptr;
+    }
+    auto adapter = std::move(iterator->second);
+    g_native_streams.erase(iterator);
+    return adapter;
 }
 
 void RecordFallback() {
@@ -140,7 +146,7 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
         std::strcmp(version, "1.2.11") == 0 &&
         stream_size == 0x58) {
         g_native_init_calls.fetch_add(1, std::memory_order_relaxed);
-        auto adapter = std::make_unique<NativeAdapter>();
+        auto adapter = std::make_shared<NativeAdapter>();
         const int result = zng_deflateInit2(&adapter->stream, level, method,
                                            window_bits, mem_level, strategy);
         if (result == Z_OK) {
@@ -161,12 +167,13 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
 int HookDeflate(void* stream, int flush) {
     g_deflate_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
+        if (const auto adapter = FindNativeStream(stream)) {
             g_native_deflate_calls.fetch_add(1, std::memory_order_relaxed);
             auto& game = *static_cast<GameStream*>(stream);
-            SyncGameToNative(game, adapter->stream);
-            const int result = zng_deflate(&adapter->stream, flush);
-            SyncNativeToGame(adapter->stream, game);
+            auto& native = adapter->stream;
+            SyncGameToNative(game, native);
+            const int result = zng_deflate(&native, flush);
+            SyncNativeToGame(native, game);
             return result;
         }
         RecordFallback();
@@ -177,7 +184,7 @@ int HookDeflate(void* stream, int flush) {
 int HookDeflateReset(void* stream) {
     g_reset_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
+        if (const auto adapter = FindNativeStream(stream)) {
             g_native_reset_calls.fetch_add(1, std::memory_order_relaxed);
             return zng_deflateReset(&adapter->stream);
         }
@@ -189,11 +196,9 @@ int HookDeflateReset(void* stream) {
 int HookDeflateEnd(void* stream) {
     g_end_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
+        if (const auto adapter = TakeNativeStream(stream)) {
             g_native_end_calls.fetch_add(1, std::memory_order_relaxed);
-            const int result = zng_deflateEnd(&adapter->stream);
-            RemoveNativeStream(stream);
-            return result;
+            return zng_deflateEnd(&adapter->stream);
         }
         RecordFallback();
     }
