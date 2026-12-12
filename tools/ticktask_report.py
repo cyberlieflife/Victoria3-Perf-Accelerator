@@ -17,19 +17,38 @@ def percent(part: int, whole: int) -> float:
     return 100.0 * part / whole if whole else 0.0
 
 
-def load_frames(path: Path) -> dict[str, dict[str, tuple[int, int]]]:
+def load_report(
+    path: Path,
+) -> tuple[
+    dict[str, list[int]],
+    dict[str, dict[str, tuple[int, int]]],
+    int,
+    int,
+]:
     frames: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
+    samples: dict[str, list[int]] = defaultdict(list)
+    total_ms = 0
+    total_lock = 0
     with path.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        required = {"frame", "task", "milliseconds", "longest_lock"}
+        required = {"frame", "task", "milliseconds", "calls", "longest_lock"}
         if reader.fieldnames is None or not required.issubset(reader.fieldnames):
             raise ValueError(f"missing CSV columns: {sorted(required)}")
         for row in reader:
+            milliseconds = int(row["milliseconds"])
+            lock_ms = int(row["longest_lock"])
+            samples[row["task"]].append(milliseconds)
             frames[row["frame"]][row["task"]] = (
-                int(row["milliseconds"]),
-                int(row["longest_lock"]),
+                milliseconds,
+                lock_ms,
             )
-    return frames
+            total_ms += milliseconds
+            total_lock += lock_ms
+    return samples, frames, total_ms, total_lock
+
+
+def load_frames(path: Path) -> dict[str, dict[str, tuple[int, int]]]:
+    return load_report(path)[1]
 
 
 def overlapping_pairs(
@@ -132,16 +151,7 @@ def check_budget(
     max_pair_frames: int,
     minimum_ms: int,
 ) -> int:
-    samples: dict[str, list[int]] = defaultdict(list)
-    total_ms = 0
-    total_lock = 0
-    with path.open("r", encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
-            task = row["task"]
-            milliseconds = int(row["milliseconds"])
-            samples[task].append(milliseconds)
-            total_ms += milliseconds
-            total_lock += int(row["longest_lock"])
+    samples, frames, total_ms, total_lock = load_report(path)
 
     lock_share = percent(total_lock, total_ms)
     task_total, task, values = max(
@@ -150,7 +160,7 @@ def check_budget(
     )
     task_share = percent(task_total, total_ms)
     top_pair_frames, top_pair_ms, left, right = max(
-        overlapping_pairs(load_frames(path), minimum_ms),
+        overlapping_pairs(frames, minimum_ms),
         default=(0, 0, "", ""),
     )
     print(
