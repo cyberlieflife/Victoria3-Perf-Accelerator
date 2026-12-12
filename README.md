@@ -92,6 +92,13 @@ dist\vic3_perf_tests.exe
 dist\vic3_probe.exe
 ```
 
+When Victoria 3 has exported `ticktask_timings.csv`, summarize the real
+simulation hotspots and lock time without launching the game:
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
+```
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat

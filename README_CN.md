@@ -76,6 +76,12 @@ dist\vic3_perf_tests.exe
 dist\vic3_probe.exe
 ```
 
+游戏导出 `ticktask_timings.csv` 后，可以不启动游戏，离线汇总真实模拟热点与锁等待：
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
+```
+
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
 文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
 绑定统计和 `READY` 日志：

@@ -1,0 +1,84 @@
+"""Summarize Victoria 3 TickTask timing exports without external dependencies."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from collections import defaultdict
+from pathlib import Path
+
+
+def percentile(values: list[int], fraction: float) -> int:
+    ordered = sorted(values)
+    return ordered[int(fraction * (len(ordered) - 1))]
+
+
+def percent(part: int, whole: int) -> float:
+    return 100.0 * part / whole if whole else 0.0
+
+
+def summarize(path: Path, top: int) -> int:
+    samples: dict[str, list[int]] = defaultdict(list)
+    locks: dict[str, int] = defaultdict(int)
+    frames = set()
+    total_ms = 0
+    total_lock = 0
+    frame_ms: dict[str, int] = defaultdict(int)
+    frame_lock: dict[str, int] = defaultdict(int)
+
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        required = {"frame", "task", "milliseconds", "calls", "longest_lock"}
+        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+            raise ValueError(f"missing CSV columns: {sorted(required)}")
+        for row in reader:
+            frame = row["frame"]
+            milliseconds = int(row["milliseconds"])
+            lock_ms = int(row["longest_lock"])
+            task = row["task"]
+            samples[task].append(milliseconds)
+            locks[task] += lock_ms
+            frames.add(frame)
+            frame_ms[frame] += milliseconds
+            frame_lock[frame] += lock_ms
+            total_ms += milliseconds
+            total_lock += lock_ms
+
+    ranked = sorted(
+        ((sum(values), task, values) for task, values in samples.items()),
+        reverse=True,
+    )
+    print(
+        f"frames={len(frames)} tasks={len(samples)} "
+        f"ticktask_ms={total_ms} lock_ms={total_lock} "
+        f"lock_share={percent(total_lock, total_ms):.1f}%"
+    )
+    print("task\ttotal_ms\tshare\tmedian\tp99\tmax\tcalls\tlock_ms\tlock_share")
+    for task_total, task, values in ranked[:top]:
+        print(
+            f"{task}\t{task_total}\t{percent(task_total, total_ms):.1f}%"
+            f"\t{percentile(values, 0.5)}\t{percentile(values, 0.99)}"
+            f"\t{max(values)}\t{len(values)}\t{locks[task]}"
+            f"\t{percent(locks[task], task_total):.1f}%"
+        )
+
+    slowest = sorted(
+        ((frame_ms[frame], frame, frame_lock[frame]) for frame in frames),
+        reverse=True,
+    )[:10]
+    print("frame\tms\tlock_ms")
+    for milliseconds, frame, lock_ms in slowest:
+        print(f"{frame}\t{milliseconds}\t{lock_ms}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("csv", type=Path)
+    parser.add_argument("--top", type=int, default=20)
+    args = parser.parse_args()
+    return summarize(args.csv, max(1, args.top))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
