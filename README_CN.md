@@ -16,8 +16,9 @@
 - 完整遍历过的 `FindFirstFileW` 与 `FindFirstFileExW` 结果会在启动期转为内存目录
   索引，重复扫描直接回放。
 - 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
-- 请求 1 毫秒系统定时器精度，关闭 Windows 执行速度节流，并把游戏主线程优选到
-  效率等级最高的 CPU。
+- 请求 1 毫秒系统定时器精度并关闭 Windows 执行速度节流。
+- 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。混合架构上的默认
+  普通任务预算为 `P + E / 2`。
 - `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
   引擎分支、关键导入函数和 PE 信息。
 - `vic3_probe.exe --zlib` 依据已校验的 `.pdata` 函数边界定位静态 zlib 1.2.11
@@ -45,10 +46,10 @@ build.bat
 ## 安装
 
 1. 完全退出 Victoria 3。
-2. 如果游戏根目录已有 `version.dll`，先备份原文件。
-3. 将 `dist\version.dll` 复制到游戏根目录。
-4. 将 `dist\plugins` 整个目录复制到游戏根目录。
-5. 启动游戏后查看 `plugins\vic3_perf_accel.log`。
+2. 如果 `binaries` 目录已有 `version.dll`，先备份原文件。
+3. 将 `dist\version.dll` 复制到 `D:\Steam\steamapps\common\Victoria 3\binaries`。
+4. 将 `dist\plugins` 整个目录复制到同一 `binaries` 目录。
+5. 启动游戏后查看 `binaries\plugins\vic3_perf_accel.log`。
 
 加载成功的最后一行应为：
 
@@ -56,15 +57,17 @@ build.bat
 [READY] Victoria 3 Perf Accelerator active
 ```
 
-需要停用时，删除 `version.dll` 与 `plugins\vic3_perf_accel.dll`。如果覆盖过第三方
+需要停用时，删除 `binaries\version.dll` 与 `binaries\plugins\vic3_perf_accel.dll`。如果覆盖过第三方
 代理，恢复对应备份。
 
 ## 配置
 
 `plugins\vic3_perf_accel.ini` 控制全部功能。`enabled = 0` 可完全旁路插件。文件元数据
 缓存和顺序读取提示只在启动窗口内生效，窗口结束后自动旁路。压缩观察由
-`[compression] observe` 控制。zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别
-与 `canary_level` 完全一致的流，并接受已校验的 zlib 1.2.11 解压流。
+`[compression] observe` 控制。任务线程绑定由 `[process] steer_worker_threads`、
+`worker_thread_cap`、`normal_task_threads` 和 `low_priority_task_threads` 控制。
+zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别与 `canary_level`
+完全一致的流，并接受已校验的 zlib 1.2.11 解压流。
 
 ## 验证
 
@@ -74,7 +77,8 @@ dist\vic3_probe.exe
 ```
 
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
-文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计和 `READY` 日志：
+文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
+绑定统计和 `READY` 日志：
 
 ```bat
 dist\victoria3.exe
@@ -82,8 +86,8 @@ dist\victoria3.exe
 
 ## 后续阶段
 
+- 可重复的模拟基准与 TickTask 性能剖析
 - 验证后的 Victoria 3 PhysFS 与脚本引擎内部特征
 - 可选 zlib 桥的真实游戏内存档/载入验证
-- 任务管理器与确定性并行调度
 - 本地存档异步落盘
 - 在有性能剖析证据后接入渲染与脚本热点
