@@ -190,14 +190,17 @@ void InitializePlugin() {
         process_status.normal_task_thread_limit;
     scheduler_config.low_priority_threads =
         process_status.low_priority_task_thread_limit;
+    scheduler_config.lower_background_priority =
+        ProfileBool(ini_path, L"process", L"lower_background_priority", true);
     const auto scheduler_status = vic3::scheduler::Initialize(scheduler_config);
     vic3::logging::WriteFormat(
         "INFO", "scheduler initialized=%u create_hook=%u description_hook=%u "
-                "normal_tasks=%u low_priority_tasks=%u steer=%u",
+                "normal_tasks=%u low_priority_tasks=%u steer=%u lower_bg=%u",
         scheduler_status.initialized, scheduler_status.create_thread_hooked,
         scheduler_status.set_description_hooked,
         scheduler_config.normal_threads, scheduler_config.low_priority_threads,
-        scheduler_config.steer_workers);
+        scheduler_config.steer_workers,
+        scheduler_config.lower_background_priority);
 
     vic3::vfs::Config vfs_config{};
     vfs_config.file_attribute_cache =
@@ -268,7 +271,7 @@ void ShutdownPlugin() {
     const auto scheduler_status = vic3::scheduler::GetStatus();
     vic3::logging::WriteFormat(
         "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
-                "normal=%u/%u low=%u/%u",
+                "normal=%u/%u low=%u/%u priority_lowered=%u",
         static_cast<unsigned long long>(scheduler_status.created_threads),
         static_cast<unsigned long long>(scheduler_status.engine_task_threads),
         static_cast<unsigned long long>(scheduler_status.named_worker_threads),
@@ -276,7 +279,8 @@ void ShutdownPlugin() {
         scheduler_status.normal_task_steered,
         scheduler_status.normal_task_threads,
         scheduler_status.low_priority_task_steered,
-        scheduler_status.low_priority_task_threads);
+        scheduler_status.low_priority_task_threads,
+        scheduler_status.background_priority_lowered);
     vic3::zlib::StopBridge();
     vic3::scheduler::Shutdown();
     vic3::vfs::Shutdown();
@@ -298,13 +302,14 @@ DWORD WINAPI SchedulerTotalsThread(void*) {
     const auto status = vic3::scheduler::GetStatus();
     vic3::logging::WriteFormat(
         "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
-                "normal=%u/%u low=%u/%u",
+                "normal=%u/%u low=%u/%u priority_lowered=%u",
         static_cast<unsigned long long>(status.created_threads),
         static_cast<unsigned long long>(status.engine_task_threads),
         static_cast<unsigned long long>(status.named_worker_threads),
         static_cast<unsigned long long>(status.worker_threads_steered),
         status.normal_task_steered, status.normal_task_threads,
-        status.low_priority_task_steered, status.low_priority_task_threads);
+        status.low_priority_task_steered, status.low_priority_task_threads,
+        status.background_priority_lowered);
     return 0;
 }
 

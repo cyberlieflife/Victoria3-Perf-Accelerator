@@ -88,6 +88,14 @@ HRESULT WINAPI HookSetThreadDescription(HANDLE thread, PCWSTR description) {
 
     std::uint32_t processor = 0;
     if (vic3::process::SteerTaskThread(thread, low_priority, &processor)) {
+        if (low_priority && g_state.config.lower_background_priority) {
+            // Keep background work behind latency-sensitive task lanes.
+            const int previous_priority = GetThreadPriority(thread);
+            if (previous_priority == THREAD_PRIORITY_NORMAL &&
+                SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL)) {
+                g_state.status.background_priority_lowered = true;
+            }
+        }
         auto& steered_by_kind = low_priority ? g_state.low_priority_steered
                                              : g_state.normal_steered;
         steered_by_kind.fetch_add(1, std::memory_order_relaxed);
@@ -109,6 +117,7 @@ Status Initialize(const Config& config) {
     g_state.status.initialized = false;
     g_state.status.create_thread_hooked = false;
     g_state.status.set_description_hooked = false;
+    g_state.status.background_priority_lowered = false;
     g_state.status.worker_cap = config.worker_cap;
     g_state.status.last_processor = 0;
     g_state.status.created_threads = 0;
@@ -204,6 +213,8 @@ extern "C" uint64_t WINAPI Vic3PerfGetSchedulerCounter(uint32_t index) {
             return status.normal_task_steered;
         case 8:
             return status.low_priority_task_steered;
+        case 9:
+            return status.background_priority_lowered ? 1 : 0;
         default:
             return 0;
     }

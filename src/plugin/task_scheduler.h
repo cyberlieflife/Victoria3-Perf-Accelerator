@@ -20,6 +20,7 @@ struct Config {
     uint32_t normal_threads = 0;
     uint32_t low_priority_threads = 0;
     bool steer_workers = true;
+    bool lower_background_priority = true;
 };
 
 struct Status {
@@ -36,6 +37,7 @@ struct Status {
     uint32_t low_priority_task_threads = 0;
     uint32_t normal_task_steered = 0;
     uint32_t low_priority_task_steered = 0;
+    bool background_priority_lowered = false;
 };
 
 Status Initialize(const Config& config);

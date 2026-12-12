@@ -12,6 +12,9 @@
 
 namespace {
 
+extern "C" __declspec(dllimport) HRESULT WINAPI
+SetThreadDescription(HANDLE thread, PCWSTR description);
+
 struct EnumerationResult {
     DWORD count = 0;
     WIN32_FIND_DATAW first{};
@@ -222,15 +225,8 @@ bool CheckCompressionTelemetry() {
     return true;
 }
 
-bool SetCurrentThreadDescription(PCWSTR description) {
-    using Fn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
-    const auto function = reinterpret_cast<Fn>(
-        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"));
-    return function != nullptr && SUCCEEDED(function(GetCurrentThread(), description));
-}
-
 DWORD WINAPI NamedWorkerProbeThread(void* parameter) {
-    SetCurrentThreadDescription(static_cast<PCWSTR>(parameter));
+    SetThreadDescription(GetCurrentThread(), static_cast<PCWSTR>(parameter));
     return 0;
 }
 
@@ -261,8 +257,8 @@ bool CheckSchedulerTelemetry() {
         return false;
     }
     if ((before_flags & 4u) == 0) {
-        std::puts("scheduler description hook skipped by the test host");
-        return true;
+        std::fputs("scheduler description hook is unavailable\n", stderr);
+        return false;
     }
 
     const PCWSTR names[] = {
@@ -294,10 +290,13 @@ bool CheckSchedulerTelemetry() {
         static_cast<unsigned long long>(get_counter(5)),
         static_cast<unsigned long long>(get_counter(8)),
         static_cast<unsigned long long>(get_counter(6)));
+    std::printf("scheduler background_priority_lowered=%llu\n",
+                static_cast<unsigned long long>(get_counter(9)));
     return get_counter(1) >= 4 && get_counter(2) >= 4 &&
            get_counter(3) >= 4 && get_counter(4) != 0 &&
            get_counter(5) >= 2 && get_counter(6) >= 2 &&
-           get_counter(7) >= 2 && get_counter(8) >= 2;
+           get_counter(7) >= 2 && get_counter(8) >= 2 &&
+           get_counter(9) != 0;
 }
 
 }  // namespace
