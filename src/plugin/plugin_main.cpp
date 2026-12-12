@@ -64,6 +64,11 @@ uint32_t ProfileUInt(const std::wstring& ini, const wchar_t* section, const wcha
                                                        ini.c_str()));
 }
 
+int ProfileInt(const std::wstring& ini, const wchar_t* section, const wchar_t* key,
+               int fallback) {
+    return GetPrivateProfileIntW(section, key, fallback, ini.c_str());
+}
+
 bool ProfileBool(const std::wstring& ini, const wchar_t* section, const wchar_t* key, bool fallback) {
     return GetPrivateProfileIntW(section, key, fallback ? 1 : 0, ini.c_str()) != 0;
 }
@@ -193,11 +198,20 @@ void InitializePlugin() {
 
     const bool observe_compression =
         ProfileBool(ini_path, L"compression", L"observe", false);
+    const bool canary_compression =
+        ProfileBool(ini_path, L"compression", L"canary", false);
+    const int canary_level =
+        ProfileInt(ini_path, L"compression", L"canary_level", -1);
+    const auto compression_mode = canary_compression
+        ? vic3::zlib::Mode::canary
+        : (observe_compression ? vic3::zlib::Mode::observe : vic3::zlib::Mode::disabled);
     const auto compression_status =
-        vic3::zlib::StartObserve(GetModuleHandleW(nullptr), observe_compression);
+        vic3::zlib::StartBridge(GetModuleHandleW(nullptr), compression_mode,
+                                canary_level);
     vic3::logging::WriteFormat(
-        "INFO", "compression observe=%u resolved=%u installed=%u",
-        observe_compression, compression_status.resolved, compression_status.installed);
+        "INFO", "compression mode=%u level=%d resolved=%u installed=%u",
+        static_cast<unsigned>(compression_status.mode), canary_level,
+        compression_status.resolved, compression_status.installed);
 
     g_ready = true;
     vic3::logging::Write("READY", "Victoria 3 Perf Accelerator active");
@@ -208,7 +222,7 @@ void ShutdownPlugin() {
         vic3::logging::Shutdown();
         return;
     }
-    vic3::zlib::StopObserve();
+    vic3::zlib::StopBridge();
     vic3::vfs::Shutdown();
     vic3::process::Shutdown();
     vic3::logging::Write("INFO", "Victoria 3 Perf Accelerator stopped");

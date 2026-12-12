@@ -6,21 +6,38 @@
 
 namespace vic3::zlib {
 
+enum class Mode : std::uint32_t {
+    disabled = 0,
+    observe = 1,
+    canary = 2,
+};
+
 struct ObserveStatus {
+    Mode mode = Mode::disabled;
     bool resolved = false;
     bool installed = false;
 };
 
 struct ObserveSnapshot {
+    Mode mode;
+    int first_level;
+    int first_window_bits;
+    int first_strategy;
     std::uint64_t init_calls;
     std::uint64_t deflate_calls;
     std::uint64_t reset_calls;
     std::uint64_t end_calls;
+    std::uint64_t native_init_calls;
+    std::uint64_t native_init_failures;
+    std::uint64_t native_deflate_calls;
+    std::uint64_t native_reset_calls;
+    std::uint64_t native_end_calls;
+    std::uint64_t original_fallbacks;
 };
 
-ObserveStatus StartObserve(const void* image, bool enabled);
+ObserveStatus StartBridge(const void* image, Mode mode, int canary_level);
 
-void StopObserve();
+void StopBridge();
 
 ObserveSnapshot GetObserveSnapshot();
 
