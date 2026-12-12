@@ -111,6 +111,11 @@ void TestTopologyClassification(vic3::cpu::Topology topology) {
     Expect(spread.size() == 4 && spread[0] == 2 && spread[1] == 4 &&
                spread[2] == 3 && spread[3] == 5,
            "SMT sibling lanes follow physical-core spread");
+    const auto efficiency_spread = vic3::cpu::SpreadLogicalProcessors(
+        topology, vic3::cpu::CoreKind::efficiency);
+    Expect(efficiency_spread.size() == 2 && efficiency_spread[0] == 0 &&
+               efficiency_spread[1] == 1,
+           "efficiency lanes also follow physical-core spread");
 }
 
 void TestCpuTopology() {
