@@ -17,6 +17,8 @@
   索引，重复扫描直接回放。
 - 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
 - 请求 1 毫秒系统定时器精度并关闭 Windows 执行速度节流。
+- 新初始化的引擎临界区获得 8192 次有界用户态自旋预算，用于吸收短锁交接，
+  避免立即进入内核等待。
 - 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。普通任务线程使用
   首个 P 核之外的逻辑通道；低优先级线程的优先级不超过 `BELOW_NORMAL`。
 - 可选的紧凑任务组放置会让同组普通线程共享一个物理 P 核，再轮换到下一个 P 核。
@@ -69,6 +71,8 @@ build.bat
 `worker_thread_cap`、`normal_task_threads` 和 `low_priority_task_threads` 控制。
 `compact_task_groups_per_core` 大于零时启用紧凑任务组放置。
 `[telemetry] sync_counters` 默认关闭，开启后记录临界区进入和线程让出次数。
+`[process] critical_section_spin_count` 控制初始化的自旋预算，默认 `8192`；
+设为 `0` 时保留 Windows 默认值。
 zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别与 `canary_level`
 完全一致的流，并接受已校验的 zlib 1.2.11 解压流。
 

@@ -3,6 +3,7 @@
 #include "common/pe_image.h"
 #include "common/win32_utils.h"
 #include "plugin/telemetry.h"
+#include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
 #include "plugin/task_scheduler.h"
 #include "plugin/startup_vfs.h"
@@ -202,6 +203,17 @@ void InitializePlugin() {
         process_config.compact_normal_groups_per_core,
         process_status.topology_summary.c_str());
 
+    vic3::sync::Config sync_config{};
+    sync_config.spin_count =
+        ProfileUInt(ini_path, L"process", L"critical_section_spin_count", 8192);
+    const auto sync_status = vic3::sync::Initialize(sync_config);
+    vic3::logging::WriteFormat(
+        "INFO", "sync tune spin=%u initialize_hook=%u initialize_ex_hook=%u "
+                "sections=%llu",
+        sync_status.spin_count, sync_status.initialize_hooked,
+        sync_status.initialize_ex_hooked,
+        static_cast<unsigned long long>(sync_status.sections_tuned));
+
     vic3::scheduler::Config scheduler_config{};
     scheduler_config.enabled =
         ProfileBool(ini_path, L"process", L"steer_worker_threads", true);
@@ -327,6 +339,7 @@ void ShutdownPlugin() {
         scheduler_status.background_priority_lowered);
     vic3::zlib::StopBridge();
     g_sync_hooks.Uninstall();
+    vic3::sync::Shutdown();
     vic3::scheduler::Shutdown();
     vic3::vfs::Shutdown();
     vic3::process::Shutdown();

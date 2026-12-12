@@ -2,6 +2,7 @@
 #include "common/pattern_scan.h"
 #include "common/function_hook.h"
 #include "common/cpu_topology.h"
+#include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
 #include "plugin/task_scheduler.h"
 #include "tests/zlib_legacy.h"
@@ -194,6 +195,35 @@ void TestTaskClassification() {
     Expect(vic3::scheduler::ClassifyWorker(L"Worker_NoMatch") ==
                vic3::scheduler::WorkerKind::none,
            "unrelated worker names remain ignored");
+}
+
+void TestCriticalSectionTune() {
+    vic3::sync::Config config{};
+    config.spin_count = 8192;
+    const auto status = vic3::sync::Initialize(config);
+    Expect(status.spin_count == 8192,
+           "critical-section tune reports its spin count");
+    Expect(status.initialize_hooked,
+           "plain critical-section initialization is hooked");
+    Expect(status.initialize_ex_hooked,
+           "extended critical-section initialization is hooked");
+
+    const std::uint64_t before = vic3::sync::GetStatus().sections_tuned;
+    CRITICAL_SECTION section{};
+    InitializeCriticalSection(&section);
+    EnterCriticalSection(&section);
+    LeaveCriticalSection(&section);
+    DeleteCriticalSection(&section);
+    const std::uint64_t plain_after = vic3::sync::GetStatus().sections_tuned;
+    Expect(plain_after > before, "plain critical sections receive the tune");
+
+    InitializeCriticalSectionEx(&section, 1, 0);
+    EnterCriticalSection(&section);
+    LeaveCriticalSection(&section);
+    DeleteCriticalSection(&section);
+    const std::uint64_t extended_after = vic3::sync::GetStatus().sections_tuned;
+    Expect(extended_after > plain_after, "extended critical sections receive the tune");
+    vic3::sync::Shutdown();
 }
 
 __declspec(noinline) int TestHookTarget(int value) {
@@ -484,6 +514,7 @@ int wmain() {
     TestSyntheticTopologyPolicy();
     TestCompactTaskPlacement();
     TestTaskClassification();
+    TestCriticalSectionTune();
     TestFunctionHook();
     TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();

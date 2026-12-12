@@ -21,6 +21,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   window.
 - The process requests a 1 ms timer period and disables Windows execution-speed
   throttling.
+- Newly initialized engine critical sections receive a bounded 8192-spin
+  user-mode budget to absorb short lock handoffs before kernel waits.
 - Named normal and low-priority task threads receive separate P-core and E-core
   placement on every SMT lane. Normal task workers use the P-core logic lanes after
   the first, and low-priority workers are capped at `BELOW_NORMAL`.
@@ -90,6 +92,9 @@ atomic counters for critical-section entries and thread yields. The zlib-ng path
 `canary = 1`, accepts compression streams whose level matches `canary_level`, and
 accepts validated zlib 1.2.11 decompression streams.
 
+`[process] critical_section_spin_count` controls the initialization-time spin budget.
+The default is `8192`; `0` preserves the Windows default.
+
 ## Verification
 
 ```bat
@@ -142,9 +147,10 @@ to report `READY`.
 
 ## Performance Scope
 
-Version 0.1.1 improves task-thread placement and startup file access. The
-repository does not publish a simulation-speed multiplier without a controlled
-OFF/ON run on the same save, game speed, and hardware.
+Version 0.1.1 improves task-thread placement, startup file access, and short
+critical-section contention. The repository does not publish a simulation-speed
+multiplier without a controlled OFF/ON run on the same save, game speed, and
+hardware.
 
 ## Roadmap
 

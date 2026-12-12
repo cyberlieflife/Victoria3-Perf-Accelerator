@@ -317,6 +317,43 @@ bool CheckSchedulerTelemetry() {
            get_counter(9) != 0;
 }
 
+bool CheckCriticalSectionTune() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        return false;
+    }
+    using GetSpinCountFn = uint32_t(WINAPI*)();
+    using GetFlagsFn = uint32_t(WINAPI*)();
+    using GetCounterFn = uint64_t(WINAPI*)(uint32_t);
+    const auto get_spin_count = reinterpret_cast<GetSpinCountFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSyncTuneSpinCount"));
+    const auto get_flags = reinterpret_cast<GetFlagsFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSyncTuneFlags"));
+    const auto get_counter = reinterpret_cast<GetCounterFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSyncTuneCounter"));
+    if (get_spin_count == nullptr || get_flags == nullptr ||
+        get_counter == nullptr) {
+        return false;
+    }
+
+    const uint32_t spin_count = get_spin_count();
+    const uint32_t flags = get_flags();
+    const uint64_t before = get_counter(0);
+    CRITICAL_SECTION section{};
+    if (!InitializeCriticalSectionEx(&section, 0, 0)) {
+        return false;
+    }
+    EnterCriticalSection(&section);
+    LeaveCriticalSection(&section);
+    DeleteCriticalSection(&section);
+    const uint64_t after = get_counter(0);
+    std::printf("sync tune spin=%u flags=%u sections=%llu/%llu\n",
+                spin_count, flags,
+                static_cast<unsigned long long>(before),
+                static_cast<unsigned long long>(after));
+    return spin_count != 0 && (flags & 7u) == 7u && after > before;
+}
+
 }  // namespace
 
 int wmain() {
@@ -359,6 +396,9 @@ int wmain() {
             }
             if (!CheckSchedulerTelemetry()) {
                 return 8;
+            }
+            if (!CheckCriticalSectionTune()) {
+                return 9;
             }
             std::puts("proxy host loaded the Victoria 3 accelerator");
             return 0;
