@@ -19,14 +19,8 @@ def percent(part: int, whole: int) -> float:
 
 def load_report(
     path: Path,
-) -> tuple[
-    dict[str, list[int]],
-    dict[str, dict[str, tuple[int, int]]],
-    int,
-    int,
-]:
+) -> tuple[int, int, dict[str, dict[str, tuple[int, int]]]]:
     frames: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
-    samples: dict[str, list[int]] = defaultdict(list)
     total_ms = 0
     total_lock = 0
     with path.open("r", encoding="utf-8-sig", newline="") as stream:
@@ -37,18 +31,17 @@ def load_report(
         for row in reader:
             milliseconds = int(row["milliseconds"])
             lock_ms = int(row["longest_lock"])
-            samples[row["task"]].append(milliseconds)
             frames[row["frame"]][row["task"]] = (
                 milliseconds,
                 lock_ms,
             )
             total_ms += milliseconds
             total_lock += lock_ms
-    return samples, frames, total_ms, total_lock
+    return total_ms, total_lock, frames
 
 
 def load_frames(path: Path) -> dict[str, dict[str, tuple[int, int]]]:
-    return load_report(path)[1]
+    return load_report(path)[2]
 
 
 def overlapping_pairs(
@@ -136,7 +129,7 @@ def summarize(path: Path, top: int) -> int:
 
 
 def conflict_pairs(path: Path, top: int, minimum_ms: int) -> int:
-    frames = load_frames(path)
+    _, _, frames = load_report(path)
     ranked = sorted(overlapping_pairs(frames, minimum_ms), reverse=True)
     print("left\tright\tframes\ttotal_ms")
     for frames_count, milliseconds, left, right in ranked[:top]:
@@ -151,7 +144,11 @@ def check_budget(
     max_pair_frames: int,
     minimum_ms: int,
 ) -> int:
-    samples, frames, total_ms, total_lock = load_report(path)
+    total_ms, total_lock, frames = load_report(path)
+    samples: dict[str, list[int]] = defaultdict(list)
+    for tasks in frames.values():
+        for task, (milliseconds, _) in tasks.items():
+            samples[task].append(milliseconds)
 
     lock_share = percent(total_lock, total_ms)
     task_total, task, values = max(
