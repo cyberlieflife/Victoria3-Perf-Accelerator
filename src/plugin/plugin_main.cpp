@@ -2,6 +2,7 @@
 #include "common/pe_image.h"
 #include "common/win32_utils.h"
 #include "plugin/process_tune.h"
+#include "plugin/task_scheduler.h"
 #include "plugin/startup_vfs.h"
 #include "vic3/zlib_observe.h"
 
@@ -20,9 +21,12 @@ namespace {
 HMODULE g_module = nullptr;
 HANDLE g_stop_event = nullptr;
 HANDLE g_init_thread = nullptr;
+HANDLE g_telemetry_thread = nullptr;
 volatile LONG g_initializing = 0;
 DWORD g_main_thread_id = 0;
 bool g_ready = false;
+
+DWORD WINAPI SchedulerTotalsThread(void*);
 
 std::wstring ParentDirectory(std::wstring path) {
     path = std::wstring(path.c_str());
@@ -153,16 +157,47 @@ void InitializePlugin() {
     process_config.disable_power_throttling =
         ProfileBool(ini_path, L"process", L"power_throttling", true);
     process_config.steer_main_thread =
-        ProfileBool(ini_path, L"process", L"main_thread_p_core", true);
+        ProfileBool(ini_path, L"process", L"main_thread_p_core", false);
     process_config.boost_main_thread_priority =
         ProfileBool(ini_path, L"process", L"main_thread_above_normal", false);
+    process_config.worker_thread_limit =
+        ProfileUInt(ini_path, L"process", L"worker_thread_cap", 0);
+    process_config.normal_task_thread_limit =
+        ProfileUInt(ini_path, L"process", L"normal_task_threads", 0);
+    process_config.low_priority_task_thread_limit =
+        ProfileUInt(ini_path, L"process", L"low_priority_task_threads", 0);
     const DWORD host_main_thread_id = ResolveHostMainThreadId(g_main_thread_id);
     const auto process_status = vic3::process::Initialize(process_config, host_main_thread_id);
     vic3::logging::WriteFormat(
-        "INFO", "process timer=%u power=%u main_steered=%u ideal_cpu=%u topology=%s",
+        "INFO", "process timer=%u power=%u main_steered=%u ideal_cpu=%u "
+                "requested_tasks=%u derived_tasks=%u normal_tasks=%u "
+                "low_priority_tasks=%u topology=%s",
         process_status.timer_resolution_set, process_status.power_throttling_disabled,
         process_status.main_thread_steered, process_status.ideal_processor,
+        process_config.worker_thread_limit,
+        process_status.worker_thread_limit_derived,
+        process_status.normal_task_thread_limit,
+        process_status.low_priority_task_thread_limit,
         process_status.topology_summary.c_str());
+
+    vic3::scheduler::Config scheduler_config{};
+    scheduler_config.enabled =
+        ProfileBool(ini_path, L"process", L"steer_worker_threads", true);
+    scheduler_config.worker_cap = process_status.worker_thread_limit;
+    scheduler_config.steer_workers =
+        ProfileBool(ini_path, L"process", L"steer_worker_threads", true);
+    scheduler_config.normal_threads =
+        process_status.normal_task_thread_limit;
+    scheduler_config.low_priority_threads =
+        process_status.low_priority_task_thread_limit;
+    const auto scheduler_status = vic3::scheduler::Initialize(scheduler_config);
+    vic3::logging::WriteFormat(
+        "INFO", "scheduler initialized=%u create_hook=%u description_hook=%u "
+                "normal_tasks=%u low_priority_tasks=%u steer=%u",
+        scheduler_status.initialized, scheduler_status.create_thread_hooked,
+        scheduler_status.set_description_hooked,
+        scheduler_config.normal_threads, scheduler_config.low_priority_threads,
+        scheduler_config.steer_workers);
 
     vic3::vfs::Config vfs_config{};
     vfs_config.file_attribute_cache =
@@ -214,6 +249,8 @@ void InitializePlugin() {
         compression_status.resolved, compression_status.installed);
 
     g_ready = true;
+    g_telemetry_thread = CreateThread(nullptr, 0, &SchedulerTotalsThread,
+                                      nullptr, 0, nullptr);
     vic3::logging::Write("READY", "Victoria 3 Perf Accelerator active");
 }
 
@@ -222,7 +259,26 @@ void ShutdownPlugin() {
         vic3::logging::Shutdown();
         return;
     }
+    if (g_telemetry_thread != nullptr) {
+        SetEvent(g_stop_event);
+        WaitForSingleObject(g_telemetry_thread, 5000);
+        CloseHandle(g_telemetry_thread);
+        g_telemetry_thread = nullptr;
+    }
+    const auto scheduler_status = vic3::scheduler::GetStatus();
+    vic3::logging::WriteFormat(
+        "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
+                "normal=%u/%u low=%u/%u",
+        static_cast<unsigned long long>(scheduler_status.created_threads),
+        static_cast<unsigned long long>(scheduler_status.engine_task_threads),
+        static_cast<unsigned long long>(scheduler_status.named_worker_threads),
+        static_cast<unsigned long long>(scheduler_status.worker_threads_steered),
+        scheduler_status.normal_task_steered,
+        scheduler_status.normal_task_threads,
+        scheduler_status.low_priority_task_steered,
+        scheduler_status.low_priority_task_threads);
     vic3::zlib::StopBridge();
+    vic3::scheduler::Shutdown();
     vic3::vfs::Shutdown();
     vic3::process::Shutdown();
     vic3::logging::Write("INFO", "Victoria 3 Perf Accelerator stopped");
@@ -234,6 +290,21 @@ DWORD WINAPI InitThread(void*) {
     if (InterlockedCompareExchange(&g_initializing, 1, 0) == 0) {
         InitializePlugin();
     }
+    return 0;
+}
+
+DWORD WINAPI SchedulerTotalsThread(void*) {
+    WaitForSingleObject(g_stop_event, 15000);
+    const auto status = vic3::scheduler::GetStatus();
+    vic3::logging::WriteFormat(
+        "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
+                "normal=%u/%u low=%u/%u",
+        static_cast<unsigned long long>(status.created_threads),
+        static_cast<unsigned long long>(status.engine_task_threads),
+        static_cast<unsigned long long>(status.named_worker_threads),
+        static_cast<unsigned long long>(status.worker_threads_steered),
+        status.normal_task_steered, status.normal_task_threads,
+        status.low_priority_task_steered, status.low_priority_task_threads);
     return 0;
 }
 

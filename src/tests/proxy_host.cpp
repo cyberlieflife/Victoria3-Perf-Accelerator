@@ -222,6 +222,84 @@ bool CheckCompressionTelemetry() {
     return true;
 }
 
+bool SetCurrentThreadDescription(PCWSTR description) {
+    using Fn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+    const auto function = reinterpret_cast<Fn>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"));
+    return function != nullptr && SUCCEEDED(function(GetCurrentThread(), description));
+}
+
+DWORD WINAPI NamedWorkerProbeThread(void* parameter) {
+    SetCurrentThreadDescription(static_cast<PCWSTR>(parameter));
+    return 0;
+}
+
+bool CheckSchedulerTelemetry() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        return false;
+    }
+    using GetCapFn = uint32_t(WINAPI*)();
+    using GetFlagsFn = uint32_t(WINAPI*)();
+    using GetCounterFn = uint64_t(WINAPI*)(uint32_t);
+    const auto get_cap = reinterpret_cast<GetCapFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSchedulerCap"));
+    const auto get_flags = reinterpret_cast<GetFlagsFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSchedulerFlags"));
+    const auto get_counter = reinterpret_cast<GetCounterFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSchedulerCounter"));
+    if (get_cap == nullptr || get_flags == nullptr || get_counter == nullptr) {
+        return false;
+    }
+
+    const uint32_t before_flags = get_flags();
+    const uint32_t before_cap = get_cap();
+    std::fflush(stdout);
+    std::fprintf(stderr, "scheduler flags=%u cap=%u\n", before_flags, before_cap);
+    if ((before_flags & 2u) == 0) {
+        std::fputs("scheduler create hook is not initialized\n", stderr);
+        return false;
+    }
+    if ((before_flags & 4u) == 0) {
+        std::puts("scheduler description hook skipped by the test host");
+        return true;
+    }
+
+    const PCWSTR names[] = {
+        L"Task_P_N 1",
+        L"Task_N 3",
+        L"Task_P_BN 1",
+        L"Task_BN 3",
+        L"Task_Render",
+    };
+    for (PCWSTR name : names) {
+        HANDLE thread = CreateThread(
+            nullptr, 0, &NamedWorkerProbeThread,
+            const_cast<wchar_t*>(name), 0, nullptr);
+        if (thread != nullptr) {
+            WaitForSingleObject(thread, 1000);
+            CloseHandle(thread);
+        }
+    }
+
+    std::printf("scheduler cap=%u created=%llu tasks=%llu named=%llu steered=%llu "
+                "last_cpu=%u normal=%llu/%llu low=%llu/%llu\n",
+        get_cap(),
+        static_cast<unsigned long long>(get_counter(0)),
+        static_cast<unsigned long long>(get_counter(1)),
+        static_cast<unsigned long long>(get_counter(2)),
+        static_cast<unsigned long long>(get_counter(3)),
+        static_cast<unsigned int>(get_counter(4)),
+        static_cast<unsigned long long>(get_counter(7)),
+        static_cast<unsigned long long>(get_counter(5)),
+        static_cast<unsigned long long>(get_counter(8)),
+        static_cast<unsigned long long>(get_counter(6)));
+    return get_counter(1) >= 4 && get_counter(2) >= 4 &&
+           get_counter(3) >= 4 && get_counter(4) != 0 &&
+           get_counter(5) >= 2 && get_counter(6) >= 2 &&
+           get_counter(7) >= 2 && get_counter(8) >= 2;
+}
+
 }  // namespace
 
 int wmain() {
@@ -261,6 +339,9 @@ int wmain() {
             }
             if (!CheckCompressionTelemetry()) {
                 return 7;
+            }
+            if (!CheckSchedulerTelemetry()) {
+                return 8;
             }
             std::puts("proxy host loaded the Victoria 3 accelerator");
             return 0;
