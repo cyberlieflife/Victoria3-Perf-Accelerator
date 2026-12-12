@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -225,6 +226,106 @@ void TestLegacyInflateOfZlibNg() {
     }
 }
 
+bool LoadVictoriaSaveGameState(std::vector<std::uint8_t>& gamestate,
+                              std::size_t& compressed_size) {
+    // The .v3 file starts with engine metadata followed by a ZIP gamestate.
+    const wchar_t* save_path =
+        L"D:\\cyber\\Documents\\Paradox Interactive\\Victoria 3\\save games\\autosave.v3";
+    HANDLE file = CreateFileW(save_path, GENERIC_READ, FILE_SHARE_READ, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    LARGE_INTEGER size{};
+    GetFileSizeEx(file, &size);
+    std::vector<std::uint8_t> save(static_cast<size_t>(size.QuadPart));
+    DWORD read = 0;
+    const BOOL success = ReadFile(file, save.data(), static_cast<DWORD>(save.size()),
+                                  &read, nullptr) != FALSE;
+    CloseHandle(file);
+    if (!success || read != save.size()) {
+        return false;
+    }
+
+    const std::uint8_t zip_start[] = {0x50, 0x4B, 0x03, 0x04, 0x14, 0x00,
+                                      0x00, 0x00, 0x08, 0x00};
+    const auto first = std::search(save.begin(), save.end(), std::begin(zip_start),
+                                   std::end(zip_start));
+    if (first == save.end()) {
+        std::fputs("save parser: ZIP local header not found\n", stderr);
+        return false;
+    }
+    const size_t zip_offset = static_cast<size_t>(std::distance(save.begin(), first));
+    const std::uint8_t raw_signature[] = {0x50, 0x4B, 0x01, 0x02};
+    const auto raw = std::search(save.begin() + (save.size() - 256), save.end(),
+                                 std::begin(raw_signature), std::end(raw_signature));
+    if (raw == save.end()) {
+        std::fputs("save parser: ZIP central directory not found\n", stderr);
+        return false;
+    }
+    const size_t raw_offset = static_cast<size_t>(std::distance(save.begin(), raw));
+    const auto read_u32 = [&save](size_t offset) {
+        std::uint32_t value = 0;
+        std::memcpy(&value, save.data() + offset, sizeof(value));
+        return value;
+    };
+    const size_t name_offset = raw_offset + 46;
+    if (name_offset + 9 > save.size() ||
+        std::string_view(reinterpret_cast<const char*>(save.data() + name_offset), 9) !=
+            "gamestate") {
+        std::fputs("save parser: gamestate name mismatch\n", stderr);
+        return false;
+    }
+    const size_t local_offset = zip_offset + read_u32(raw_offset + 42);
+    compressed_size = read_u32(raw_offset + 20);
+    const size_t local_name_length =
+        static_cast<size_t>(save[local_offset + 26]) |
+        (static_cast<size_t>(save[local_offset + 27]) << 8);
+    const size_t local_extra_length =
+        static_cast<size_t>(save[local_offset + 28]) |
+        (static_cast<size_t>(save[local_offset + 29]) << 8);
+    const size_t data_offset = local_offset + 30 + local_name_length + local_extra_length;
+    if (local_offset < zip_offset || data_offset + compressed_size > raw_offset) {
+        std::fprintf(stderr,
+                     "save parser: bounds failed local=%zu zip=%zu data=%zu compressed=%zu raw=%zu\n",
+                     local_offset, zip_offset, data_offset, compressed_size, raw_offset);
+        return false;
+    }
+    if (local_name_length != 9 ||
+        std::string_view(reinterpret_cast<const char*>(save.data() + local_offset + 30),
+                         9) != "gamestate") {
+        std::fputs("save parser: local entry name mismatch\n", stderr);
+        return false;
+    }
+    return vic3::test::LegacyInflate(
+        save.data() + data_offset, compressed_size, read_u32(raw_offset + 24), -15,
+        gamestate, *reinterpret_cast<std::uint32_t*>(save.data() + data_offset));
+}
+
+void TestRealVictoriaSavePath() {
+    std::vector<std::uint8_t> gamestate;
+    std::size_t compressed_size = 0;
+    if (!LoadVictoriaSaveGameState(gamestate, compressed_size)) {
+        std::puts("Victoria 3 save is unavailable; real save test skipped");
+        return;
+    }
+    Expect(!gamestate.empty(), "Victoria 3 gamestate is decoded");
+    std::printf("real save gamestate=%zu bytes compressed=%zu bytes\n",
+                gamestate.size(), compressed_size);
+
+    std::vector<std::uint8_t> native_output;
+    std::uint32_t adler = 0;
+    Expect(CompressWithZlibNg(gamestate, 1, native_output, adler),
+           "zlib-ng compresses the Victoria 3 gamestate");
+    std::vector<std::uint8_t> decoded;
+    std::uint32_t decoded_adler = 0;
+    Expect(vic3::test::LegacyInflate(native_output.data(), native_output.size(),
+                                    gamestate.size(), 15, decoded, decoded_adler),
+           "zlib 1.2.11 inflates the zlib-ng gamestate");
+    Expect(decoded == gamestate && decoded_adler == adler,
+           "zlib-ng gamestate preserves plaintext and Adler-32");
+}
+
 }  // namespace
 
 int wmain() {
@@ -233,6 +334,7 @@ int wmain() {
     TestFunctionHook();
     TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();
+    TestRealVictoriaSavePath();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);
         return 1;
