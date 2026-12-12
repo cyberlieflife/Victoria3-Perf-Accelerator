@@ -123,6 +123,12 @@ For same-frame TickTask conflict pairs, use `--conflicts`:
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --conflicts
 ```
 
+To compare a baseline and a candidate export, use `--compare`:
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv
+```
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat

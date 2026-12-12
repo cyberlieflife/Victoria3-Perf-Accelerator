@@ -137,6 +137,57 @@ def conflict_pairs(path: Path, top: int, minimum_ms: int) -> int:
     return 0
 
 
+def report_summary(path: Path, minimum_ms: int) -> tuple[int, int, int, int, str, tuple[str, str]]:
+    total_ms, total_lock, frames = load_report(path)
+    task_totals: dict[str, int] = defaultdict(int)
+    for tasks in frames.values():
+        for task, (milliseconds, _) in tasks.items():
+            task_totals[task] += milliseconds
+    top_task_ms, top_task = max(
+        ((milliseconds, task) for task, milliseconds in task_totals.items()),
+        default=(0, ""),
+    )
+    pair_frames, pair_ms, left, right = max(
+        overlapping_pairs(frames, minimum_ms),
+        default=(0, 0, "", ""),
+    )
+    return total_ms, total_lock, top_task_ms, pair_frames, top_task, (left, right)
+
+
+def compare_reports(baseline: Path, candidate: Path, minimum_ms: int) -> int:
+    baseline_total, baseline_lock, baseline_task, baseline_pairs, baseline_name, baseline_pair = (
+        report_summary(baseline, minimum_ms)
+    )
+    candidate_total, candidate_lock, candidate_task, candidate_pairs, candidate_name, candidate_pair = (
+        report_summary(candidate, minimum_ms)
+    )
+    print("metric\tbaseline\tcandidate\tdelta")
+    print(
+        f"ticktask_ms\t{baseline_total}\t{candidate_total}"
+        f"\t{candidate_total - baseline_total:+d}"
+    )
+    print(
+        f"lock_ms\t{baseline_lock}\t{candidate_lock}"
+        f"\t{candidate_lock - baseline_lock:+d}"
+    )
+    print(
+        f"top_task_ms\t{baseline_task}\t{candidate_task}"
+        f"\t{candidate_task - baseline_task:+d}"
+    )
+    print(
+        f"top_pair_frames\t{baseline_pairs}\t{candidate_pairs}"
+        f"\t{candidate_pairs - baseline_pairs:+d}"
+    )
+    print(
+        f"top_task\t{baseline_name}\t{candidate_name}\t-"
+    )
+    print(
+        f"top_pair\t{baseline_pair[0]}+{baseline_pair[1]}"
+        f"\t{candidate_pair[0]}+{candidate_pair[1]}\t-"
+    )
+    return 0
+
+
 def check_budget(
     path: Path,
     max_lock_share: float,
@@ -205,6 +256,7 @@ def hotspots(path: Path, top: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("csv", type=Path)
+    parser.add_argument("--compare", type=Path)
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--conflicts", action="store_true")
@@ -214,6 +266,8 @@ def main() -> int:
     parser.add_argument("--max-pair-frames", type=int, default=400)
     parser.add_argument("--minimum-ms", type=int, default=1)
     args = parser.parse_args()
+    if args.compare is not None:
+        return compare_reports(args.csv, args.compare, max(0, args.minimum_ms))
     if args.check:
         return check_budget(
             args.csv,
