@@ -106,6 +106,11 @@ void TestTopologyClassification(vic3::cpu::Topology topology) {
            "highest efficiency class is the performance tier");
     Expect(topology.performance_processors.size() == 4,
            "performance topology retains all logical processors");
+    const auto spread = vic3::cpu::SpreadLogicalProcessors(
+        topology, vic3::cpu::CoreKind::performance);
+    Expect(spread.size() == 4 && spread[0] == 2 && spread[1] == 4 &&
+               spread[2] == 3 && spread[3] == 5,
+           "SMT sibling lanes follow physical-core spread");
 }
 
 void TestCpuTopology() {

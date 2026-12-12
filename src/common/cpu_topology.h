@@ -36,4 +36,7 @@ void ClassifyCores(Topology& topology);
 
 std::uint32_t ProcessorCount(const Topology& topology, CoreKind kind);
 
+std::vector<std::uint32_t> SpreadLogicalProcessors(
+    const Topology& topology, CoreKind kind);
+
 }  // namespace vic3::cpu

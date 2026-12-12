@@ -99,4 +99,27 @@ std::uint32_t ProcessorCount(const Topology& topology, CoreKind kind) {
         [kind](const Core& core) { return core.kind == kind; }));
 }
 
+std::vector<std::uint32_t> SpreadLogicalProcessors(
+    const Topology& topology, CoreKind kind) {
+    std::vector<std::uint32_t> lanes;
+    std::size_t width = 0;
+    for (const Core& core : topology.cores) {
+        if (core.kind != kind) {
+            continue;
+        }
+        width = std::max(width, core.logical_processors.size());
+    }
+    const auto count = static_cast<std::size_t>(ProcessorCount(topology, kind));
+    lanes.reserve(width * count);
+    // Fill every physical core before assigning sibling SMT lanes.
+    for (std::size_t lane = 0; lane < width; ++lane) {
+        for (const Core& core : topology.cores) {
+            if (core.kind == kind && lane < core.logical_processors.size()) {
+                lanes.push_back(core.logical_processors[lane]);
+            }
+        }
+    }
+    return lanes;
+}
+
 }  // namespace vic3::cpu

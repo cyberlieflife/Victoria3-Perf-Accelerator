@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <vector>
 
 namespace vic3::process {
 
@@ -20,6 +21,7 @@ DWORD g_main_thread_id = 0;
 std::atomic<std::uint32_t> g_worker_steer_index{0};
 std::atomic<std::uint32_t> g_low_priority_steer_index{0};
 vic3::cpu::Topology g_topology{};
+std::vector<std::uint32_t> g_spread_performance_processors;
 
 bool SelectIdealProcessor(uint32_t& processor, uint8_t& efficiency, std::string& summary) {
     g_topology = vic3::cpu::Inspect();
@@ -110,6 +112,8 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
         vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::performance));
     g_status.efficiency_cores = static_cast<uint32_t>(
         vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::efficiency));
+    g_spread_performance_processors = vic3::cpu::SpreadLogicalProcessors(
+        g_topology, vic3::cpu::CoreKind::performance);
     const uint32_t isolated_limit = MainThreadReservedWorkerLimit(g_topology);
     const uint32_t topology_limit = isolated_limit;
     g_status.worker_thread_limit_derived = topology_limit;
@@ -148,6 +152,7 @@ void Shutdown() {
     g_main_thread_id = 0;
     g_worker_steer_index.store(0, std::memory_order_relaxed);
     g_low_priority_steer_index.store(0, std::memory_order_relaxed);
+    g_spread_performance_processors.clear();
     g_topology = {};
     g_status = {};
 }
@@ -157,9 +162,9 @@ bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor) {
         auto& steer_index =
             low_priority ? g_low_priority_steer_index : g_worker_steer_index;
         const uint32_t index = steer_index.fetch_add(1, std::memory_order_relaxed);
-        const auto& processors = low_priority
+        const std::vector<std::uint32_t>& processors = low_priority
             ? g_topology.efficiency_processors
-            : g_topology.performance_processors;
+            : g_spread_performance_processors;
         const uint32_t processable_count =
             !low_priority && processors.size() > 1
                 ? static_cast<uint32_t>(processors.size() - 1)
