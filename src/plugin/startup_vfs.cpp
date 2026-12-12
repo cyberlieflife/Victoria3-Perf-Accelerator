@@ -71,7 +71,9 @@ FindNextFileWFn g_original_find_next_file = nullptr;
 FindCloseFn g_original_find_close = nullptr;
 hook::IatHookManager g_hooks;
 
-std::shared_mutex g_cache_lock;
+// Separate caches so a directory scan does not serialize metadata lookups.
+std::shared_mutex g_attribute_lock;
+std::shared_mutex g_directory_lock;
 std::mutex g_handle_lock;
 std::unordered_map<std::wstring, AttributeEntry> g_attribute_cache;
 std::unordered_map<std::wstring, DirectoryMissEntry> g_directory_miss_entries;
@@ -138,7 +140,7 @@ std::wstring MakeDirectoryKey(wchar_t kind, LPCWSTR path, int info_level, int se
 }
 
 bool LookupDirectoryMiss(const std::wstring& key, uint64_t now, DWORD& last_error) {
-    std::shared_lock lock(g_cache_lock);
+    std::shared_lock lock(g_directory_lock);
     const auto iterator = g_directory_miss_entries.find(key);
     if (iterator == g_directory_miss_entries.end() || iterator->second.expires_at <= now) {
         return false;
@@ -160,7 +162,7 @@ void StoreDirectoryMiss(const std::wstring& key, DWORD last_error, uint64_t now)
 
 bool LookupDirectoryListing(const std::wstring& key, uint64_t now,
                             std::shared_ptr<const DirectoryListing>& listing) {
-    std::shared_lock lock(g_cache_lock);
+    std::shared_lock lock(g_directory_lock);
     const auto iterator = g_directory_listings.find(key);
     if (iterator == g_directory_listings.end() || iterator->second.expires_at <= now) {
         return false;
@@ -190,7 +192,7 @@ void StoreDirectoryListing(const std::wstring& key,
         return;
     }
 
-    std::unique_lock lock(g_cache_lock);
+    std::unique_lock lock(g_directory_lock);
     RemoveExpiredDirectoryListings(now);
     const auto existing = g_directory_listings.find(key);
     if (existing != g_directory_listings.end()) {
@@ -279,7 +281,7 @@ BOOL WINAPI HookGetFileAttributesExW(LPCWSTR file_name, GET_FILEEX_INFO_LEVELS l
     const std::uint64_t now = GetTickCount64();
     const std::wstring key(file_name);
     {
-        std::shared_lock lock(g_cache_lock);
+        std::shared_lock lock(g_attribute_lock);
         const auto iterator = g_attribute_cache.find(key);
         if (iterator != g_attribute_cache.end() && iterator->second.expires_at > now) {
             auto* destination = static_cast<WIN32_FILE_ATTRIBUTE_DATA*>(info);
@@ -303,7 +305,7 @@ BOOL WINAPI HookGetFileAttributesExW(LPCWSTR file_name, GET_FILEEX_INFO_LEVELS l
     }
     entry.expires_at = now + g_cache_ttl_ms;
 
-    std::unique_lock lock(g_cache_lock);
+    std::unique_lock lock(g_attribute_lock);
     if (g_attribute_cache.size() >= g_max_entries) {
         RemoveExpiredEntries(g_attribute_cache, now);
         if (g_attribute_cache.size() >= g_max_entries) {
@@ -366,7 +368,7 @@ HANDLE WINAPI HookFindFirstFileW(LPCWSTR file_name, LPWIN32_FIND_DATAW find_data
     const DWORD last_error = GetLastError();
     telemetry::RecordDirectoryMissMiss();
     if (ShouldCacheError(last_error)) {
-        std::unique_lock lock(g_cache_lock);
+        std::unique_lock lock(g_directory_lock);
         StoreDirectoryMiss(key, last_error, now);
     }
     SetLastError(last_error);
@@ -420,7 +422,7 @@ HANDLE WINAPI HookFindFirstFileExW(LPCWSTR file_name, FINDEX_INFO_LEVELS info_le
     const DWORD last_error = GetLastError();
     telemetry::RecordDirectoryMissMiss();
     if (ShouldCacheError(last_error)) {
-        std::unique_lock lock(g_cache_lock);
+        std::unique_lock lock(g_directory_lock);
         StoreDirectoryMiss(key, last_error, now);
     }
     SetLastError(last_error);
@@ -556,8 +558,11 @@ Status Initialize(const Config& config) {
 void Shutdown() {
     g_hooks.Uninstall();
     {
-        std::unique_lock lock(g_cache_lock);
+        std::unique_lock lock(g_attribute_lock);
         g_attribute_cache.clear();
+    }
+    {
+        std::unique_lock lock(g_directory_lock);
         g_directory_miss_entries.clear();
         g_directory_listings.clear();
         g_cached_directory_entry_count = 0;
