@@ -18,7 +18,8 @@
 - 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
 - 请求 1 毫秒系统定时器精度并关闭 Windows 执行速度节流。
 - 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。混合架构上的默认
-  普通任务预算为 `P + E / 2`。
+  普通任务预算按物理核计算为 `P + E / 2`，线程放置覆盖全部 SMT 逻辑 CPU；
+  低优先级线程的优先级不超过 `BELOW_NORMAL`。
 - `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
   引擎分支、关键导入函数和 PE 信息。
 - `vic3_probe.exe --zlib` 依据已校验的 `.pdata` 函数边界定位静态 zlib 1.2.11
@@ -80,6 +81,13 @@ dist\vic3_probe.exe
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
+```
+
+需要自动回归检查时加 `--check`；默认阈值为锁等待不超过 `95%`、单任务占比不超过 `20%`，
+超限会返回非零退出码：
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、

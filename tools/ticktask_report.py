@@ -83,11 +83,41 @@ def summarize(path: Path, top: int) -> int:
     return 0
 
 
+def check_budget(path: Path, max_lock_share: float, max_task_share: float) -> int:
+    samples: dict[str, list[int]] = defaultdict(list)
+    total_ms = 0
+    total_lock = 0
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            task = row["task"]
+            milliseconds = int(row["milliseconds"])
+            samples[task].append(milliseconds)
+            total_ms += milliseconds
+            total_lock += int(row["longest_lock"])
+
+    lock_share = percent(total_lock, total_ms)
+    task_total, task, values = max(
+        ((sum(values), task, values) for task, values in samples.items()),
+        default=(0, "", []),
+    )
+    task_share = percent(task_total, total_ms)
+    print(
+        f"budget lock_share={lock_share:.1f}% max={max_lock_share:.1f}% "
+        f"top_task={task} share={task_share:.1f}% max={max_task_share:.1f}%"
+    )
+    return 0 if lock_share <= max_lock_share and task_share <= max_task_share else 1
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("csv", type=Path)
     parser.add_argument("--top", type=int, default=20)
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--max-lock-share", type=float, default=95.0)
+    parser.add_argument("--max-task-share", type=float, default=20.0)
     args = parser.parse_args()
+    if args.check:
+        return check_budget(args.csv, args.max_lock_share, args.max_task_share)
     return summarize(args.csv, max(1, args.top))
 
 

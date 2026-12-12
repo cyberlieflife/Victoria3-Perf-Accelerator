@@ -22,7 +22,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
 - The process requests a 1 ms timer period and disables Windows execution-speed
   throttling.
 - Named normal and low-priority task threads receive separate P-core and E-core
-  placement. The derived normal budget is `P + E / 2` on hybrid CPUs.
+  placement on every SMT lane. The derived normal budget remains physical-core based
+  at `P + E / 2` on hybrid CPUs. Low-priority workers are capped at `BELOW_NORMAL`.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
   identity without modifying the executable.
 - `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression and decompression
@@ -97,6 +98,13 @@ simulation hotspots and lock time without launching the game:
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
+```
+
+For an automated regression check, use `--check`. It fails when lock share or the
+largest task exceeds the default budget (`95%` and `20%`):
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
 The integration test host is intentionally named `victoria3.exe`:
