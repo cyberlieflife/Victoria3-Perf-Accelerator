@@ -9,6 +9,7 @@ namespace vic3::zlib {
 
 #ifdef VIC3_PERF_TESTING
 bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
+                              std::uint8_t* compressed, std::size_t capacity,
                               std::size_t* compressed_size);
 #endif
 

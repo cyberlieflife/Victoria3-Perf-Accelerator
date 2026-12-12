@@ -111,10 +111,19 @@ void TestVictoriaZlibBridge() {
     Expect(status.resolved, "Victoria 3 zlib bridge resolves its targets");
     Expect(status.installed, "Victoria 3 zlib bridge installs function detours");
     std::vector<std::uint8_t> data(4096, 0x41);
+    std::vector<std::uint8_t> compressed(data.size() * 2 + 1024);
     std::size_t compressed_size = 0;
     Expect(vic3::zlib::TestCompressionRoundTrip(data.data(), data.size(),
+                                                compressed.data(), compressed.size(),
                                                 &compressed_size),
            "Victoria 3 zlib canary round trip succeeds");
+    compressed.resize(compressed_size);
+    std::vector<std::uint8_t> decoded;
+    std::uint32_t decoded_adler = 0;
+    Expect(vic3::test::LegacyInflate(compressed.data(), compressed.size(),
+                                    data.size(), 15, decoded, decoded_adler),
+           "zlib 1.2.11 decodes the Victoria 3 canary stream");
+    Expect(decoded == data, "Victoria 3 canary stream preserves plaintext");
     const auto snapshot = vic3::zlib::GetObserveSnapshot();
     Expect(snapshot.native_init_calls == 1, "canary counts the compressed stream");
     Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");

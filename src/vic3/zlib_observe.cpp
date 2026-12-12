@@ -218,8 +218,10 @@ bool HasSingleTarget(const Resolution* resolution) {
 
 #ifdef VIC3_PERF_TESTING
 bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
+                              std::uint8_t* compressed, std::size_t capacity,
                               std::size_t* compressed_size) {
-    if (data == nullptr || compressed_size == nullptr || g_original_init2 == nullptr ||
+    if (data == nullptr || compressed == nullptr || capacity == 0 ||
+        compressed_size == nullptr || g_original_init2 == nullptr ||
         g_original_deflate == nullptr || g_original_end == nullptr) {
         return false;
     }
@@ -231,11 +233,10 @@ bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
                      stream.state, static_cast<int>(sizeof(GameStream)), "1.2.11");
         return false;
     }
-    std::vector<std::uint8_t> output(size * 2 + 1024);
     stream.next_in = data;
     stream.avail_in = static_cast<std::uint32_t>(size);
-    stream.next_out = output.data();
-    stream.avail_out = static_cast<std::uint32_t>(output.size());
+    stream.next_out = compressed;
+    stream.avail_out = static_cast<std::uint32_t>(capacity);
     int status = Z_OK;
     while (status == Z_OK) {
         status = reinterpret_cast<DeflateFn>(g_hook_target_deflate)(&stream, Z_FINISH);
