@@ -308,6 +308,8 @@ bool CheckSchedulerTelemetry() {
         static_cast<unsigned long long>(get_counter(6)));
     std::printf("scheduler background_priority_lowered=%llu\n",
                 static_cast<unsigned long long>(get_counter(9)));
+    std::printf("scheduler compact_group_landings=%llu\n",
+                static_cast<unsigned long long>(get_counter(10)));
     return get_counter(1) >= 4 && get_counter(2) >= 4 &&
            get_counter(3) >= 4 && get_counter(4) != 0 &&
            get_counter(5) >= 2 && get_counter(6) >= 2 &&

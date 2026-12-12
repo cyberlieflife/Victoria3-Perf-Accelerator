@@ -18,6 +18,7 @@ struct Config {
     uint32_t worker_thread_limit_derived = 0;
     uint32_t normal_task_thread_limit = 0;
     uint32_t low_priority_task_thread_limit = 0;
+    uint32_t compact_normal_groups_per_core = 0;
 };
 
 struct Status {
@@ -43,7 +44,11 @@ uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology);
 
 uint32_t MainThreadReservedWorkerLimit(const vic3::cpu::Topology& topology);
 
-bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor = nullptr);
+uint32_t SelectNormalTaskProcessor(const vic3::cpu::Topology& performance_topology,
+                                   uint32_t group, bool compact_groups);
+
+bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t group,
+                     uint32_t* processor = nullptr);
 
 void Shutdown();
 

@@ -5,6 +5,7 @@
 #include <processthreadsapi.h>
 #include <timeapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <vector>
@@ -23,6 +24,7 @@ std::atomic<std::uint32_t> g_low_priority_steer_index{0};
 vic3::cpu::Topology g_topology{};
 std::vector<std::uint32_t> g_spread_performance_processors;
 std::vector<std::uint32_t> g_spread_efficiency_processors;
+uint32_t g_compact_normal_groups_per_core = 0;
 
 bool SelectIdealProcessor(uint32_t& processor, uint8_t& efficiency, std::string& summary) {
     g_topology = vic3::cpu::Inspect();
@@ -105,6 +107,32 @@ uint32_t MainThreadReservedWorkerLimit(const vic3::cpu::Topology& topology) {
         : DefaultTopologyWorkerLimit(topology);
 }
 
+uint32_t SelectNormalTaskProcessor(const vic3::cpu::Topology& performance_topology,
+                                   uint32_t group, bool compact_groups) {
+    const auto lanes = vic3::cpu::SpreadLogicalProcessors(
+        performance_topology, vic3::cpu::CoreKind::performance);
+    if (lanes.empty()) {
+        return 0;
+    }
+    std::vector<const vic3::cpu::Core*> performance_cores;
+    performance_cores.reserve(performance_topology.cores.size());
+    for (const auto& core : performance_topology.cores) {
+        if (core.kind == vic3::cpu::CoreKind::performance) {
+            performance_cores.push_back(&core);
+        }
+    }
+    if (compact_groups && !performance_cores.empty()) {
+        const auto& core = *performance_cores[group % performance_cores.size()];
+        return core.logical_processors.front();
+    }
+    if (lanes.size() > 1) {
+        return lanes[1 + group % (lanes.size() - 1)];
+    }
+    return performance_cores.empty()
+        ? 0
+        : performance_cores[group % performance_cores.size()]->logical_processors.front();
+}
+
 Status Initialize(const Config& config, DWORD main_thread_id) {
     g_main_thread_id = main_thread_id;
     SelectIdealProcessor(g_status.ideal_processor, g_status.main_core_efficiency,
@@ -117,6 +145,7 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
         g_topology, vic3::cpu::CoreKind::performance);
     g_spread_efficiency_processors = vic3::cpu::SpreadLogicalProcessors(
         g_topology, vic3::cpu::CoreKind::efficiency);
+    g_compact_normal_groups_per_core = config.compact_normal_groups_per_core;
     const uint32_t isolated_limit = MainThreadReservedWorkerLimit(g_topology);
     const uint32_t topology_limit = isolated_limit;
     g_status.worker_thread_limit_derived = topology_limit;
@@ -157,25 +186,27 @@ void Shutdown() {
     g_low_priority_steer_index.store(0, std::memory_order_relaxed);
     g_spread_performance_processors.clear();
     g_spread_efficiency_processors.clear();
+    g_compact_normal_groups_per_core = 0;
     g_topology = {};
     g_status = {};
 }
 
-bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor) {
+bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t group,
+                     uint32_t* processor) {
     if (!g_topology.empty() && thread != nullptr) {
-        auto& steer_index =
-            low_priority ? g_low_priority_steer_index : g_worker_steer_index;
-        const uint32_t index = steer_index.fetch_add(1, std::memory_order_relaxed);
-        const std::vector<std::uint32_t>& processors = low_priority
-            ? g_spread_efficiency_processors
-            : g_spread_performance_processors;
-        const uint32_t processable_count =
-            !low_priority && processors.size() > 1
-                ? static_cast<uint32_t>(processors.size() - 1)
-                : static_cast<uint32_t>(processors.size());
-        const uint32_t candidate = processable_count == 0
-            ? g_topology.cores[index % g_topology.cores.size()].processor
-            : processors[(!low_priority ? 1u : 0u) + index % processable_count];
+        const uint32_t candidate = low_priority
+            ? ([&]() {
+                const uint32_t index =
+                    g_low_priority_steer_index.fetch_add(1, std::memory_order_relaxed);
+                return g_spread_efficiency_processors.empty()
+                    ? g_topology.cores[index % g_topology.cores.size()].processor
+                    : g_spread_efficiency_processors[
+                        index % g_spread_efficiency_processors.size()];
+              })()
+            : SelectNormalTaskProcessor(
+                g_topology, group / std::max<uint32_t>(
+                    1, g_compact_normal_groups_per_core),
+                g_compact_normal_groups_per_core != 0);
         const DWORD previous = SetThreadIdealProcessor(thread, candidate);
         if (previous != static_cast<DWORD>(-1)) {
             if (processor != nullptr) {

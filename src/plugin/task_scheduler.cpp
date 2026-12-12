@@ -23,6 +23,7 @@ struct State {
     std::atomic<std::uint32_t> low_priority_named{0};
     std::atomic<std::uint32_t> normal_steered{0};
     std::atomic<std::uint32_t> low_priority_steered{0};
+    std::atomic<std::uint32_t> normal_group_landings{0};
 };
 
 State g_state{};
@@ -81,8 +82,9 @@ HRESULT WINAPI HookSetThreadDescription(HANDLE thread, PCWSTR description) {
     const bool low_priority = kind == WorkerKind::low_priority;
     auto& by_kind = low_priority ? g_state.low_priority_named
                                  : g_state.normal_named;
-    const std::uint32_t assigned =
-        by_kind.fetch_add(1, std::memory_order_relaxed) + 1;
+    const std::uint32_t named_index =
+        by_kind.fetch_add(1, std::memory_order_relaxed);
+    const std::uint32_t assigned = named_index + 1;
     g_state.task_threads.fetch_add(1, std::memory_order_relaxed);
     if (!g_state.config.steer_workers) {
         return result;
@@ -96,7 +98,8 @@ HRESULT WINAPI HookSetThreadDescription(HANDLE thread, PCWSTR description) {
     }
 
     std::uint32_t processor = 0;
-    if (vic3::process::SteerTaskThread(thread, low_priority, &processor)) {
+    const uint32_t group = low_priority ? 0 : named_index;
+    if (vic3::process::SteerTaskThread(thread, low_priority, group, &processor)) {
         if (low_priority && g_state.config.lower_background_priority) {
             // Keep background work behind latency-sensitive task lanes.
             const int previous_priority = GetThreadPriority(thread);
@@ -111,6 +114,9 @@ HRESULT WINAPI HookSetThreadDescription(HANDLE thread, PCWSTR description) {
         g_state.status.last_processor = processor;
         g_state.steered.fetch_add(1, std::memory_order_relaxed);
         g_state.named_workers.fetch_add(1, std::memory_order_relaxed);
+        if (!low_priority && g_state.config.compact_thread_groups_per_core != 0) {
+            g_state.normal_group_landings.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     return result;
 }
@@ -169,6 +175,8 @@ Status GetStatus() {
         g_state.normal_steered.load(std::memory_order_relaxed);
     status.low_priority_task_steered =
         g_state.low_priority_steered.load(std::memory_order_relaxed);
+    status.normal_task_group_landings = g_state.normal_group_landings.load(
+        std::memory_order_relaxed);
     return status;
 }
 
@@ -186,6 +194,7 @@ void Shutdown() {
     g_state.low_priority_named.store(0, std::memory_order_relaxed);
     g_state.normal_steered.store(0, std::memory_order_relaxed);
     g_state.low_priority_steered.store(0, std::memory_order_relaxed);
+    g_state.normal_group_landings.store(0, std::memory_order_relaxed);
 }
 
 }  // namespace vic3::scheduler
@@ -224,6 +233,8 @@ extern "C" uint64_t WINAPI Vic3PerfGetSchedulerCounter(uint32_t index) {
             return status.low_priority_task_steered;
         case 9:
             return status.background_priority_lowered ? 1 : 0;
+        case 10:
+            return status.normal_task_group_landings;
         default:
             return 0;
     }

@@ -90,6 +90,38 @@ void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
            "main-thread budget reserves one performance slot");
 }
 
+void TestCompactTaskPlacement() {
+    vic3::cpu::Topology topology{};
+    topology.cores = {
+        {0, 1, vic3::cpu::CoreKind::performance, {0, 1}},
+        {2, 1, vic3::cpu::CoreKind::performance, {2, 3}},
+        {4, 1, vic3::cpu::CoreKind::efficiency, {4, 5}},
+    };
+    topology.max_efficiency_class = 1;
+    topology.performance_processors = {0, 1, 2, 3};
+    topology.efficiency_processors = {4, 5};
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 0, false) == 2,
+           "default placement retains the first P-core lane");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 1, false) == 1,
+           "default placement rotates across physical cores");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 2, false) == 3,
+           "default placement uses SMT siblings after physical cores");
+    vic3::cpu::Topology one_lane{};
+    one_lane.cores = {
+        {0, 1, vic3::cpu::CoreKind::performance, {0}},
+        {2, 1, vic3::cpu::CoreKind::performance, {2}},
+    };
+    one_lane.performance_processors = {0, 2};
+    Expect(vic3::process::SelectNormalTaskProcessor(one_lane, 0, false) == 2,
+           "single-lane policy avoids the reserved main-thread core");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 0, true) == 0,
+           "compact placement starts from the first physical lane");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 1, true) == 2,
+           "compact placement rotates groups by physical core");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 2, true) == 0,
+           "compact placement wraps groups after the last core");
+}
+
 void TestTopologyClassification(vic3::cpu::Topology topology) {
     topology.cores = {
         {0, 0, vic3::cpu::CoreKind::unknown, {0, 1}},
@@ -450,6 +482,7 @@ int wmain() {
     TestPeInspection();
     TestCpuTopology();
     TestSyntheticTopologyPolicy();
+    TestCompactTaskPlacement();
     TestTaskClassification();
     TestFunctionHook();
     TestVictoriaZlibBridge();

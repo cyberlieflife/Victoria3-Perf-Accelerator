@@ -185,18 +185,21 @@ void InitializePlugin() {
         ProfileUInt(ini_path, L"process", L"normal_task_threads", 0);
     process_config.low_priority_task_thread_limit =
         ProfileUInt(ini_path, L"process", L"low_priority_task_threads", 0);
+    process_config.compact_normal_groups_per_core =
+        ProfileUInt(ini_path, L"process", L"compact_task_groups_per_core", 0);
     const DWORD host_main_thread_id = ResolveHostMainThreadId(g_main_thread_id);
     const auto process_status = vic3::process::Initialize(process_config, host_main_thread_id);
     vic3::logging::WriteFormat(
         "INFO", "process timer=%u power=%u main_steered=%u ideal_cpu=%u "
                 "requested_tasks=%u derived_tasks=%u normal_tasks=%u "
-                "low_priority_tasks=%u topology=%s",
+                "low_priority_tasks=%u compact_groups=%u topology=%s",
         process_status.timer_resolution_set, process_status.power_throttling_disabled,
         process_status.main_thread_steered, process_status.ideal_processor,
         process_config.worker_thread_limit,
         process_status.worker_thread_limit_derived,
         process_status.normal_task_thread_limit,
         process_status.low_priority_task_thread_limit,
+        process_config.compact_normal_groups_per_core,
         process_status.topology_summary.c_str());
 
     vic3::scheduler::Config scheduler_config{};
@@ -209,15 +212,19 @@ void InitializePlugin() {
         process_status.normal_task_thread_limit;
     scheduler_config.low_priority_threads =
         process_status.low_priority_task_thread_limit;
+    scheduler_config.compact_thread_groups_per_core =
+        process_config.compact_normal_groups_per_core;
     scheduler_config.lower_background_priority =
         ProfileBool(ini_path, L"process", L"lower_background_priority", true);
     const auto scheduler_status = vic3::scheduler::Initialize(scheduler_config);
     vic3::logging::WriteFormat(
         "INFO", "scheduler initialized=%u create_hook=%u description_hook=%u "
-                "normal_tasks=%u low_priority_tasks=%u steer=%u lower_bg=%u",
+                "normal_tasks=%u low_priority_tasks=%u compact_groups=%u "
+                "steer=%u lower_bg=%u",
         scheduler_status.initialized, scheduler_status.create_thread_hooked,
         scheduler_status.set_description_hooked,
         scheduler_config.normal_threads, scheduler_config.low_priority_threads,
+        scheduler_config.compact_thread_groups_per_core,
         scheduler_config.steer_workers,
         scheduler_config.lower_background_priority);
 
