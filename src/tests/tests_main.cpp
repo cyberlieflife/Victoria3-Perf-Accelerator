@@ -127,6 +127,15 @@ void TestVictoriaZlibBridge() {
     const auto snapshot = vic3::zlib::GetObserveSnapshot();
     Expect(snapshot.native_init_calls == 1, "canary counts the compressed stream");
     Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");
+    Expect(vic3::zlib::TestDecompressionRoundTrip(compressed.data(),
+                                                  compressed.size(), &decoded),
+           "Victoria 3 zlib canary decodes through the read bridge");
+    Expect(decoded == data, "read bridge preserves Victoria 3 plaintext");
+    const auto read_snapshot = vic3::zlib::GetObserveSnapshot();
+    Expect(read_snapshot.native_inflate_init_calls == 1,
+           "read bridge counts the native inflate stream");
+    Expect(read_snapshot.native_inflate_end_calls == 1,
+           "read bridge releases the native inflate stream");
     vic3::zlib::StopBridge();
     FreeLibrary(image);
 }
@@ -356,6 +365,7 @@ int wmain() {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);
         return 1;
     }
+    std::puts("Victoria 3 compression and decompression bridge tests passed");
     std::puts("all tests passed");
     return 0;
 }

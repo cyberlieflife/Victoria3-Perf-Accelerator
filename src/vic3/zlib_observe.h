@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace vic3::zlib {
 
@@ -11,6 +12,8 @@ namespace vic3::zlib {
 bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
                               std::uint8_t* compressed, std::size_t capacity,
                               std::size_t* compressed_size);
+bool TestDecompressionRoundTrip(const std::uint8_t* data, std::size_t size,
+                                std::vector<std::uint8_t>* decoded);
 #endif
 
 enum class Mode : std::uint32_t {
@@ -40,6 +43,16 @@ struct ObserveSnapshot {
     std::uint64_t native_reset_calls;
     std::uint64_t native_end_calls;
     std::uint64_t original_fallbacks;
+    std::uint64_t inflate_init_calls;
+    std::uint64_t inflate_calls;
+    std::uint64_t inflate_reset_calls;
+    std::uint64_t inflate_end_calls;
+    std::uint64_t native_inflate_init_calls;
+    std::uint64_t native_inflate_init_failures;
+    std::uint64_t native_inflate_calls;
+    std::uint64_t native_inflate_reset_calls;
+    std::uint64_t native_inflate_end_calls;
+    std::uint64_t inflate_fallbacks;
 };
 
 ObserveStatus StartBridge(const void* image, Mode mode, int canary_level);

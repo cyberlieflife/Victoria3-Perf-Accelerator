@@ -10,7 +10,6 @@ struct Resolution {
     std::string name;
     std::uint32_t expected_size = 0;
     std::vector<std::uint32_t> rvas;
-    bool AllowMultiple() const;
     bool Resolved() const;
 };
 

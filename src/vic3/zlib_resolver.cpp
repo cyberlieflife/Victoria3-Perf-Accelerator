@@ -59,8 +59,14 @@ constexpr Spec kSpecs[] = {
     {
         "inflateInit2_",
         62,
-        "40 53 57 48 83 EC ?? 8B FA 48 8B D9 4D 85 C0 0F 84 ?? ?? ?? ?? 41 80 38",
-        true,
+        "40 53 57 48 83 EC 28 8B FA 48 8B D9 4D 85 C0 0F 84 ?? ?? ?? ?? 41 80 38 31",
+        false,
+    },
+    {
+        "inflateReset",
+        182,
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 8B DA 48 8B F9",
+        false,
     },
     {
         "adler32",
@@ -78,12 +84,8 @@ constexpr Spec kSpecs[] = {
 
 }  // namespace
 
-bool Resolution::AllowMultiple() const {
-    return name == "inflateInit2_";
-}
-
 bool Resolution::Resolved() const {
-    return rvas.size() == 1 || (AllowMultiple() && !rvas.empty());
+    return rvas.size() == 1;
 }
 
 std::vector<Resolution> ResolveFunctions(const void* image, bool loaded) {

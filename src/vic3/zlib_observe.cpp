@@ -49,6 +49,10 @@ using DeflateInit2Fn = int (*)(void*, int, int, int, int, int, const char*, int)
 using DeflateFn = int (*)(void*, int);
 using DeflateResetFn = int (*)(void*);
 using DeflateEndFn = int (*)(void*);
+using InflateInit2Fn = int (*)(void*, int, const char*, int);
+using InflateFn = int (*)(void*, int);
+using InflateResetFn = int (*)(void*);
+using InflateEndFn = int (*)(void*);
 
 vic3::hook::FunctionHookManager g_hooks;
 Mode g_mode = Mode::disabled;
@@ -59,6 +63,10 @@ DeflateInit2Fn g_original_init2 = nullptr;
 DeflateFn g_original_deflate = nullptr;
 DeflateResetFn g_original_reset = nullptr;
 DeflateEndFn g_original_end = nullptr;
+InflateInit2Fn g_original_inflate_init2 = nullptr;
+InflateFn g_original_inflate = nullptr;
+InflateResetFn g_original_inflate_reset = nullptr;
+InflateEndFn g_original_inflate_end = nullptr;
 std::atomic<std::uint64_t> g_init_calls{0};
 std::atomic<std::uint64_t> g_deflate_calls{0};
 std::atomic<std::uint64_t> g_reset_calls{0};
@@ -69,6 +77,16 @@ std::atomic<std::uint64_t> g_native_deflate_calls{0};
 std::atomic<std::uint64_t> g_native_reset_calls{0};
 std::atomic<std::uint64_t> g_native_end_calls{0};
 std::atomic<std::uint64_t> g_original_fallbacks{0};
+std::atomic<std::uint64_t> g_inflate_init_calls{0};
+std::atomic<std::uint64_t> g_inflate_calls{0};
+std::atomic<std::uint64_t> g_inflate_reset_calls{0};
+std::atomic<std::uint64_t> g_inflate_end_calls{0};
+std::atomic<std::uint64_t> g_native_inflate_init_calls{0};
+std::atomic<std::uint64_t> g_native_inflate_init_failures{0};
+std::atomic<std::uint64_t> g_native_inflate_calls{0};
+std::atomic<std::uint64_t> g_native_inflate_reset_calls{0};
+std::atomic<std::uint64_t> g_native_inflate_end_calls{0};
+std::atomic<std::uint64_t> g_inflate_fallbacks{0};
 std::atomic<int> g_first_level{INT_MAX};
 std::atomic<int> g_first_window_bits{INT_MAX};
 std::atomic<int> g_first_strategy{INT_MAX};
@@ -76,6 +94,10 @@ std::atomic<int> g_first_strategy{INT_MAX};
 void* g_hook_target_init2 = nullptr;
 void* g_hook_target_deflate = nullptr;
 void* g_hook_target_end = nullptr;
+void* g_hook_target_inflate_init2 = nullptr;
+void* g_hook_target_inflate = nullptr;
+void* g_hook_target_inflate_reset = nullptr;
+void* g_hook_target_inflate_end = nullptr;
 #endif
 
 void SyncGameToNative(const GameStream& game, zng_stream& native) {
@@ -131,6 +153,10 @@ std::shared_ptr<NativeAdapter> TakeNativeStream(void* game_stream) {
 
 void RecordFallback() {
     g_original_fallbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
+void RecordInflateFallback() {
+    g_inflate_fallbacks.fetch_add(1, std::memory_order_relaxed);
 }
 
 int HookDeflateInit2(void* stream, int level, int method, int window_bits,
@@ -205,6 +231,74 @@ int HookDeflateEnd(void* stream) {
     return g_original_end(stream);
 }
 
+int HookInflateInit2(void* stream, int window_bits, const char* version,
+                     int stream_size) {
+    g_inflate_init_calls.fetch_add(1, std::memory_order_relaxed);
+    if (g_mode == Mode::canary && stream != nullptr && version != nullptr &&
+        version[0] == '1' && stream_size == 0x58) {
+        g_native_inflate_init_calls.fetch_add(1, std::memory_order_relaxed);
+        auto adapter = std::make_shared<NativeAdapter>();
+        auto& game = *static_cast<GameStream*>(stream);
+        auto& native = adapter->stream;
+        native.zalloc = reinterpret_cast<alloc_func>(game.zalloc);
+        native.zfree = reinterpret_cast<free_func>(game.zfree);
+        native.opaque = game.opaque;
+        const int result = zng_inflateInit2(&native, window_bits);
+        if (result == Z_OK) {
+            SyncGameToNative(game, native);
+            RegisterNativeStream(stream, std::move(adapter));
+        } else {
+            g_native_inflate_init_failures.fetch_add(1, std::memory_order_relaxed);
+        }
+        return result;
+    }
+    if (g_mode == Mode::canary) {
+        RecordInflateFallback();
+    }
+    return g_original_inflate_init2(stream, window_bits, version, stream_size);
+}
+
+int HookInflate(void* stream, int flush) {
+    g_inflate_calls.fetch_add(1, std::memory_order_relaxed);
+    if (g_mode == Mode::canary) {
+        if (const auto adapter = FindNativeStream(stream)) {
+            g_native_inflate_calls.fetch_add(1, std::memory_order_relaxed);
+            auto& game = *static_cast<GameStream*>(stream);
+            auto& native = adapter->stream;
+            SyncGameToNative(game, native);
+            const int result = zng_inflate(&native, flush);
+            SyncNativeToGame(native, game);
+            return result;
+        }
+        RecordInflateFallback();
+    }
+    return g_original_inflate(stream, flush);
+}
+
+int HookInflateReset(void* stream) {
+    g_inflate_reset_calls.fetch_add(1, std::memory_order_relaxed);
+    if (g_mode == Mode::canary) {
+        if (const auto adapter = FindNativeStream(stream)) {
+            g_native_inflate_reset_calls.fetch_add(1, std::memory_order_relaxed);
+            return zng_inflateReset(&adapter->stream);
+        }
+        RecordInflateFallback();
+    }
+    return g_original_inflate_reset(stream);
+}
+
+int HookInflateEnd(void* stream) {
+    g_inflate_end_calls.fetch_add(1, std::memory_order_relaxed);
+    if (g_mode == Mode::canary) {
+        if (const auto adapter = TakeNativeStream(stream)) {
+            g_native_inflate_end_calls.fetch_add(1, std::memory_order_relaxed);
+            return zng_inflateEnd(&adapter->stream);
+        }
+        RecordInflateFallback();
+    }
+    return g_original_inflate_end(stream);
+}
+
 const Resolution* FindResolution(const std::vector<Resolution>& resolutions,
                                  std::string_view name) {
     for (const auto& resolution : resolutions) {
@@ -254,6 +348,42 @@ bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
     reinterpret_cast<DeflateEndFn>(g_hook_target_end)(&stream);
     return status == Z_STREAM_END;
 }
+
+bool TestDecompressionRoundTrip(const std::uint8_t* data, std::size_t size,
+                                std::vector<std::uint8_t>* decoded) {
+    if (data == nullptr || size == 0 || decoded == nullptr ||
+        g_original_inflate_init2 == nullptr || g_original_inflate == nullptr ||
+        g_original_inflate_end == nullptr) {
+        return false;
+    }
+    GameStream stream{};
+    if (reinterpret_cast<InflateInit2Fn>(g_hook_target_inflate_init2)(
+            &stream, 15, "1.2.11", 0x58) != Z_OK) {
+        std::fprintf(stderr, "test zlib inflate init failed state=%p\n", stream.state);
+        return false;
+    }
+    stream.next_in = data;
+    stream.avail_in = static_cast<std::uint32_t>(size);
+    decoded->assign(1 << 20, 0);
+    stream.next_out = decoded->data();
+    stream.avail_out = static_cast<std::uint32_t>(decoded->size());
+    int status = Z_OK;
+    while (status == Z_OK || status == Z_BUF_ERROR) {
+        if (stream.avail_out == 0) {
+            const size_t produced = stream.total_out;
+            decoded->resize(decoded->size() * 2);
+            stream.next_out = decoded->data() + produced;
+            stream.avail_out = static_cast<std::uint32_t>(decoded->size() - produced);
+        }
+        status = reinterpret_cast<InflateFn>(g_hook_target_inflate)(&stream, Z_NO_FLUSH);
+        if (stream.avail_in == 0 && status == Z_OK) {
+            break;
+        }
+    }
+    decoded->resize(stream.total_out);
+    reinterpret_cast<InflateEndFn>(g_hook_target_inflate_end)(&stream);
+    return status == Z_STREAM_END;
+}
 #endif
 
 ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
@@ -268,8 +398,14 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
     const Resolution* deflate = FindResolution(resolutions, "deflate");
     const Resolution* reset = FindResolution(resolutions, "deflateReset");
     const Resolution* end = FindResolution(resolutions, "deflateEnd");
+    const Resolution* inflate_init2 = FindResolution(resolutions, "inflateInit2_");
+    const Resolution* inflate = FindResolution(resolutions, "inflate");
+    const Resolution* inflate_reset = FindResolution(resolutions, "inflateReset");
+    const Resolution* inflate_end = FindResolution(resolutions, "inflateEnd");
     if (!HasSingleTarget(init2) || !HasSingleTarget(deflate) ||
-        !HasSingleTarget(reset) || !HasSingleTarget(end)) {
+        !HasSingleTarget(reset) || !HasSingleTarget(end) ||
+        !HasSingleTarget(inflate_init2) || !HasSingleTarget(inflate) ||
+        !HasSingleTarget(inflate_reset) || !HasSingleTarget(inflate_end)) {
         return status;
     }
     status.resolved = true;
@@ -281,6 +417,14 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
     g_hook_target_init2 = const_cast<std::uint8_t*>(base) + init2->rvas.front();
     g_hook_target_deflate = const_cast<std::uint8_t*>(base) + deflate->rvas.front();
     g_hook_target_end = const_cast<std::uint8_t*>(base) + end->rvas.front();
+    g_hook_target_inflate_init2 =
+        const_cast<std::uint8_t*>(base) + inflate_init2->rvas.front();
+    g_hook_target_inflate =
+        const_cast<std::uint8_t*>(base) + inflate->rvas.front();
+    g_hook_target_inflate_reset =
+        const_cast<std::uint8_t*>(base) + inflate_reset->rvas.front();
+    g_hook_target_inflate_end =
+        const_cast<std::uint8_t*>(base) + inflate_end->rvas.front();
 #endif
     if (!g_hooks.Initialize() ||
         !g_hooks.Create(const_cast<std::uint8_t*>(base) + init2->rvas.front(),
@@ -295,12 +439,31 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
         !g_hooks.Create(const_cast<std::uint8_t*>(base) + end->rvas.front(),
                         reinterpret_cast<void*>(&HookDeflateEnd),
                         reinterpret_cast<void**>(&g_original_end)) ||
+        !g_hooks.Create(
+            const_cast<std::uint8_t*>(base) + inflate_init2->rvas.front(),
+            reinterpret_cast<void*>(&HookInflateInit2),
+            reinterpret_cast<void**>(&g_original_inflate_init2)) ||
+        !g_hooks.Create(const_cast<std::uint8_t*>(base) + inflate->rvas.front(),
+                        reinterpret_cast<void*>(&HookInflate),
+                        reinterpret_cast<void**>(&g_original_inflate)) ||
+        !g_hooks.Create(
+            const_cast<std::uint8_t*>(base) + inflate_reset->rvas.front(),
+            reinterpret_cast<void*>(&HookInflateReset),
+            reinterpret_cast<void**>(&g_original_inflate_reset)) ||
+        !g_hooks.Create(
+            const_cast<std::uint8_t*>(base) + inflate_end->rvas.front(),
+            reinterpret_cast<void*>(&HookInflateEnd),
+            reinterpret_cast<void**>(&g_original_inflate_end)) ||
         !g_hooks.Enable()) {
         g_hooks.Uninstall();
         g_original_init2 = nullptr;
         g_original_deflate = nullptr;
         g_original_reset = nullptr;
         g_original_end = nullptr;
+        g_original_inflate_init2 = nullptr;
+        g_original_inflate = nullptr;
+        g_original_inflate_reset = nullptr;
+        g_original_inflate_end = nullptr;
         g_mode = Mode::disabled;
         return status;
     }
@@ -319,6 +482,10 @@ void StopBridge() {
     g_original_deflate = nullptr;
     g_original_reset = nullptr;
     g_original_end = nullptr;
+    g_original_inflate_init2 = nullptr;
+    g_original_inflate = nullptr;
+    g_original_inflate_reset = nullptr;
+    g_original_inflate_end = nullptr;
     g_mode = Mode::disabled;
     g_canary_level = -1;
 }
@@ -339,6 +506,16 @@ ObserveSnapshot GetObserveSnapshot() {
         g_native_reset_calls.load(std::memory_order_relaxed),
         g_native_end_calls.load(std::memory_order_relaxed),
         g_original_fallbacks.load(std::memory_order_relaxed),
+        g_inflate_init_calls.load(std::memory_order_relaxed),
+        g_inflate_calls.load(std::memory_order_relaxed),
+        g_inflate_reset_calls.load(std::memory_order_relaxed),
+        g_inflate_end_calls.load(std::memory_order_relaxed),
+        g_native_inflate_init_calls.load(std::memory_order_relaxed),
+        g_native_inflate_init_failures.load(std::memory_order_relaxed),
+        g_native_inflate_calls.load(std::memory_order_relaxed),
+        g_native_inflate_reset_calls.load(std::memory_order_relaxed),
+        g_native_inflate_end_calls.load(std::memory_order_relaxed),
+        g_inflate_fallbacks.load(std::memory_order_relaxed),
     };
 }
 
