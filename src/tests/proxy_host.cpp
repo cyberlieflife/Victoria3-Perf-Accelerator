@@ -1,4 +1,5 @@
 #include "common/win32_utils.h"
+#include "plugin/telemetry.h"
 
 #include <windows.h>
 #include <winver.h>
@@ -27,6 +28,121 @@ bool FileContains(const std::wstring& path, const std::string& expected) {
     }
     const std::string contents(buffer, bytes_read);
     return contents.find(expected) != std::string::npos;
+}
+
+bool ExerciseStartupFileApis(const std::wstring& directory) {
+    const std::wstring version_path = vic3::win32::JoinPath(directory, L"version.dll");
+    WIN32_FILE_ATTRIBUTE_DATA first{};
+    WIN32_FILE_ATTRIBUTE_DATA second{};
+    const std::wstring missing =
+        vic3::win32::JoinPath(directory, L"plugins\\vic3_missing_probe.bin");
+    const std::wstring plugin_pattern =
+        vic3::win32::JoinPath(directory, L"plugins\\*.dll");
+    const std::wstring missing_pattern =
+        vic3::win32::JoinPath(directory, L"plugins\\missing-*.bin");
+
+    if (!GetFileAttributesExW(version_path.c_str(), GetFileExInfoStandard, &first) ||
+        !GetFileAttributesExW(version_path.c_str(), GetFileExInfoStandard, &second) ||
+        first.nFileSizeLow != second.nFileSizeLow ||
+        first.ftLastWriteTime.dwLowDateTime != second.ftLastWriteTime.dwLowDateTime) {
+        std::fprintf(stderr, "file metadata cache changed results: %u\n", GetLastError());
+        return false;
+    }
+
+    WIN32_FILE_ATTRIBUTE_DATA missing_first{};
+    WIN32_FILE_ATTRIBUTE_DATA missing_second{};
+    const BOOL missing_result_first =
+        GetFileAttributesExW(missing.c_str(), GetFileExInfoStandard, &missing_first);
+    const DWORD missing_error_first = GetLastError();
+    const BOOL missing_result_second =
+        GetFileAttributesExW(missing.c_str(), GetFileExInfoStandard, &missing_second);
+    const DWORD missing_error_second = GetLastError();
+    if (missing_result_first || missing_result_second ||
+        missing_error_first != missing_error_second) {
+        std::fprintf(stderr, "negative metadata cache changed results\n");
+        return false;
+    }
+
+    HANDLE handle = CreateFileW(version_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr, "host file probe failed: %u\n", GetLastError());
+        return false;
+    }
+    CloseHandle(handle);
+
+    WIN32_FIND_DATAW find_data{};
+    handle = FindFirstFileW(plugin_pattern.c_str(), &find_data);
+    if (handle == INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr, "FindFirstFileW existing pattern failed: %u\n", GetLastError());
+        return false;
+    }
+    FindClose(handle);
+
+    const HANDLE find_missing_first = FindFirstFileW(missing_pattern.c_str(), &find_data);
+    const DWORD find_missing_error_first = GetLastError();
+    const HANDLE find_missing_second = FindFirstFileW(missing_pattern.c_str(), &find_data);
+    const DWORD find_missing_error_second = GetLastError();
+    if (find_missing_first != INVALID_HANDLE_VALUE ||
+        find_missing_second != INVALID_HANDLE_VALUE ||
+        find_missing_error_first != find_missing_error_second) {
+        std::fprintf(stderr, "FindFirstFileW negative cache changed results\n");
+        return false;
+    }
+
+    WIN32_FIND_DATAW find_data_ex{};
+    handle = FindFirstFileExW(plugin_pattern.c_str(), FindExInfoBasic, &find_data_ex,
+                              FindExSearchNameMatch, nullptr, 0);
+    if (handle == INVALID_HANDLE_VALUE) {
+        std::fprintf(stderr, "FindFirstFileExW existing pattern failed: %u\n", GetLastError());
+        return false;
+    }
+    FindClose(handle);
+
+    WIN32_FIND_DATAW missing_ex_first{};
+    WIN32_FIND_DATAW missing_ex_second{};
+    const HANDLE find_ex_first = FindFirstFileExW(
+        missing_pattern.c_str(), FindExInfoBasic, &missing_ex_first,
+        FindExSearchNameMatch, nullptr, 0);
+    const DWORD find_ex_error_first = GetLastError();
+    const HANDLE find_ex_second = FindFirstFileExW(
+        missing_pattern.c_str(), FindExInfoBasic, &missing_ex_second,
+        FindExSearchNameMatch, nullptr, 0);
+    const DWORD find_ex_error_second = GetLastError();
+    if (find_ex_first != INVALID_HANDLE_VALUE || find_ex_second != INVALID_HANDLE_VALUE ||
+        find_ex_error_first != find_ex_error_second) {
+        std::fprintf(stderr, "FindFirstFileExW negative cache changed results\n");
+        return false;
+    }
+    return true;
+}
+
+bool CheckTelemetry() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        std::fprintf(stderr, "accelerator module is not loaded\n");
+        return false;
+    }
+    using GetTelemetryFn = void(WINAPI*)(vic3::telemetry::Snapshot*);
+    const auto get_telemetry = reinterpret_cast<GetTelemetryFn>(
+        GetProcAddress(plugin, "Vic3PerfGetTelemetry"));
+    if (get_telemetry == nullptr) {
+        std::fprintf(stderr, "telemetry export is missing\n");
+        return false;
+    }
+    vic3::telemetry::Snapshot snapshot{};
+    get_telemetry(&snapshot);
+    std::printf(
+        "telemetry attribute=%llu/%llu directory=%llu/%llu sequential=%llu large_fetch=%llu\n",
+        static_cast<unsigned long long>(snapshot.attribute_cache_hits),
+        static_cast<unsigned long long>(snapshot.attribute_cache_misses),
+        static_cast<unsigned long long>(snapshot.directory_miss_hits),
+        static_cast<unsigned long long>(snapshot.directory_miss_misses),
+        static_cast<unsigned long long>(snapshot.sequential_read_hints),
+        static_cast<unsigned long long>(snapshot.large_fetch_hints));
+    return snapshot.attribute_cache_hits != 0 && snapshot.attribute_cache_misses != 0 &&
+           snapshot.directory_miss_hits != 0 && snapshot.directory_miss_misses != 0 &&
+           snapshot.sequential_read_hints != 0 && snapshot.large_fetch_hints != 0;
 }
 
 }  // namespace
@@ -60,23 +176,12 @@ int wmain() {
     for (int attempt = 0; attempt < 30; ++attempt) {
         Sleep(100);
         if (FileContains(log_path, "[READY]")) {
-            WIN32_FILE_ATTRIBUTE_DATA first{};
-            WIN32_FILE_ATTRIBUTE_DATA second{};
-            if (!GetFileAttributesExW(version_path.c_str(), GetFileExInfoStandard, &first) ||
-                !GetFileAttributesExW(version_path.c_str(), GetFileExInfoStandard, &second) ||
-                first.nFileSizeLow != second.nFileSizeLow ||
-                first.ftLastWriteTime.dwLowDateTime != second.ftLastWriteTime.dwLowDateTime) {
-                std::fprintf(stderr, "file metadata cache changed results: %u\n", GetLastError());
+            if (!ExerciseStartupFileApis(directory)) {
                 return 4;
             }
-
-            HANDLE handle = CreateFileW(version_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-                                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (handle == INVALID_HANDLE_VALUE) {
-                std::fprintf(stderr, "host file probe failed: %u\n", GetLastError());
+            if (!CheckTelemetry()) {
                 return 5;
             }
-            CloseHandle(handle);
             std::puts("proxy host loaded the Victoria 3 accelerator");
             return 0;
         }

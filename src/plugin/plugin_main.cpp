@@ -163,6 +163,10 @@ void InitializePlugin() {
         ProfileBool(ini_path, L"loading", L"file_attribute_cache", true);
     vfs_config.sequential_read_hint =
         ProfileBool(ini_path, L"loading", L"sequential_read_hint", true);
+    vfs_config.directory_miss_cache =
+        ProfileBool(ini_path, L"loading", L"directory_miss_cache", true);
+    vfs_config.large_fetch_hint =
+        ProfileBool(ini_path, L"loading", L"large_fetch_hint", true);
     vfs_config.cache_ttl_ms = ProfileUInt(ini_path, L"loading", L"cache_ttl_ms", 5000);
     vfs_config.active_window_ms =
         ProfileUInt(ini_path, L"loading", L"startup_window_sec", 180) * 1000u;
@@ -171,9 +175,10 @@ void InitializePlugin() {
     vfs_config.roots = roots;
     const auto vfs_status = vic3::vfs::Initialize(vfs_config);
     vic3::logging::WriteFormat(
-        "INFO", "vfs attributes=%u sequential=%u roots=%zu window_ms=%u",
-        vfs_status.file_attribute_hook, vfs_status.create_file_hook, vfs_status.roots,
-        vfs_status.active_window_ms);
+        "INFO", "vfs attributes=%u sequential=%u find=%u find_ex=%u roots=%zu window_ms=%u",
+        vfs_status.file_attribute_hook, vfs_status.create_file_hook,
+        vfs_status.find_first_file_hook, vfs_status.find_first_file_ex_hook,
+        vfs_status.roots, vfs_status.active_window_ms);
     for (const auto& root : roots) {
         vic3::logging::WriteFormat("INFO", "vfs root=%ls", root.c_str());
     }

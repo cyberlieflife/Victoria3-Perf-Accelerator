@@ -27,7 +27,7 @@ set "COMMON=src\common\win32_utils.cpp src\common\logger.cpp src\common\pe_image
 set "CXXFLAGS=/nologo /std:c++20 /EHsc /O2 /W4 /MT /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /D_WIN32_LEAN_AND_MEAN /I src"
 
 echo [build] victoria3 module
-cl %CXXFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\startup_vfs.cpp %COMMON% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib
+cl %CXXFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\startup_vfs.cpp src\plugin\telemetry.cpp %COMMON% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib
 if errorlevel 1 exit /b 1
 
 echo [build] version proxy

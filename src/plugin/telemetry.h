@@ -1,0 +1,35 @@
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+
+namespace vic3::telemetry {
+
+struct Snapshot {
+    std::uint64_t attribute_cache_hits;
+    std::uint64_t attribute_cache_misses;
+    std::uint64_t directory_miss_hits;
+    std::uint64_t directory_miss_misses;
+    std::uint64_t sequential_read_hints;
+    std::uint64_t large_fetch_hints;
+};
+
+void RecordAttributeHit();
+
+void RecordAttributeMiss();
+
+void RecordDirectoryMissHit();
+
+void RecordDirectoryMissMiss();
+
+void RecordSequentialReadHint();
+
+void RecordLargeFetchHint();
+
+Snapshot GetSnapshot();
+
+}  // namespace vic3::telemetry
+
+extern "C" __declspec(dllexport) void WINAPI
+Vic3PerfGetTelemetry(vic3::telemetry::Snapshot* snapshot);
