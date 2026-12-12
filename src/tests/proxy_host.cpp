@@ -1,5 +1,6 @@
 #include "common/win32_utils.h"
 #include "plugin/telemetry.h"
+#include "vic3/zlib_observe.h"
 
 #include <windows.h>
 #include <winver.h>
@@ -196,6 +197,31 @@ bool CheckTelemetry() {
            snapshot.sequential_read_hints != 0 && snapshot.large_fetch_hints != 0;
 }
 
+bool CheckCompressionTelemetry() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        return false;
+    }
+    using GetFn = void(WINAPI*)(vic3::zlib::ObserveSnapshot*);
+    const auto get = reinterpret_cast<GetFn>(
+        GetProcAddress(plugin, "Vic3PerfGetCompressionTelemetry"));
+    if (get == nullptr) {
+        return false;
+    }
+    vic3::zlib::ObserveSnapshot snapshot{};
+    get(&snapshot);
+    std::printf("compression mode=%u init=%llu deflate=%llu reset=%llu end=%llu "
+                "first=%d/%d/%d\n",
+                static_cast<unsigned>(snapshot.mode),
+                static_cast<unsigned long long>(snapshot.init_calls),
+                static_cast<unsigned long long>(snapshot.deflate_calls),
+                static_cast<unsigned long long>(snapshot.reset_calls),
+                static_cast<unsigned long long>(snapshot.end_calls),
+                snapshot.first_level, snapshot.first_window_bits,
+                snapshot.first_strategy);
+    return true;
+}
+
 }  // namespace
 
 int wmain() {
@@ -232,6 +258,9 @@ int wmain() {
             }
             if (!CheckTelemetry()) {
                 return 5;
+            }
+            if (!CheckCompressionTelemetry()) {
+                return 7;
             }
             std::puts("proxy host loaded the Victoria 3 accelerator");
             return 0;
