@@ -41,6 +41,8 @@ Status Initialize(const Config& config, DWORD main_thread_id);
 
 uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology);
 
+uint32_t MainThreadReservedWorkerLimit(const vic3::cpu::Topology& topology);
+
 bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor = nullptr);
 
 void Shutdown();

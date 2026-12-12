@@ -36,14 +36,6 @@ bool SelectIdealProcessor(uint32_t& processor, uint8_t& efficiency, std::string&
     return !g_topology.empty();
 }
 
-uint32_t DefaultWorkerLimit(const Config& config) {
-    const uint32_t topology_limit = DefaultTopologyWorkerLimit(g_topology);
-    if (config.worker_thread_limit != 0) {
-        return std::min<uint32_t>(config.worker_thread_limit, topology_limit);
-    }
-    return topology_limit;
-}
-
 bool DisablePowerThrottling() {
     PROCESS_POWER_THROTTLING_STATE state{};
     state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
@@ -99,6 +91,17 @@ uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology) {
     return std::max<uint32_t>(1, static_cast<uint32_t>(topology.cores.size()));
 }
 
+uint32_t MainThreadReservedWorkerLimit(const vic3::cpu::Topology& topology) {
+    const uint32_t performance =
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
+    const uint32_t efficiency =
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
+    // Keep the first performance lane available to the simulation main thread.
+    return performance > 1
+        ? performance - 1 + efficiency / 2
+        : DefaultTopologyWorkerLimit(topology);
+}
+
 Status Initialize(const Config& config, DWORD main_thread_id) {
     g_main_thread_id = main_thread_id;
     SelectIdealProcessor(g_status.ideal_processor, g_status.main_core_efficiency,
@@ -107,12 +110,16 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
         vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::performance));
     g_status.efficiency_cores = static_cast<uint32_t>(
         vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::efficiency));
-    g_status.worker_thread_limit = DefaultWorkerLimit(config);
-    g_status.worker_thread_limit_derived = g_status.worker_thread_limit;
-    g_status.normal_task_thread_limit =
-        config.normal_task_thread_limit != 0
-            ? config.normal_task_thread_limit
-            : g_status.worker_thread_limit;
+    const uint32_t isolated_limit = MainThreadReservedWorkerLimit(g_topology);
+    const uint32_t topology_limit = isolated_limit;
+    g_status.worker_thread_limit_derived = topology_limit;
+    g_status.worker_thread_limit =
+        config.worker_thread_limit != 0
+            ? std::min<uint32_t>(config.worker_thread_limit, topology_limit)
+            : topology_limit;
+    g_status.normal_task_thread_limit = config.normal_task_thread_limit != 0
+        ? std::min<uint32_t>(config.normal_task_thread_limit, g_status.worker_thread_limit)
+        : g_status.worker_thread_limit;
     g_status.low_priority_task_thread_limit =
         config.low_priority_task_thread_limit != 0
             ? config.low_priority_task_thread_limit
@@ -147,16 +154,19 @@ void Shutdown() {
 
 bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor) {
     if (!g_topology.empty() && thread != nullptr) {
-        const auto& processors = low_priority
-            ? g_topology.efficiency_processors
-            : g_topology.performance_processors;
-        const uint32_t count = static_cast<uint32_t>(processors.size());
         auto& steer_index =
             low_priority ? g_low_priority_steer_index : g_worker_steer_index;
         const uint32_t index = steer_index.fetch_add(1, std::memory_order_relaxed);
-        const uint32_t candidate = count == 0
+        const auto& processors = low_priority
+            ? g_topology.efficiency_processors
+            : g_topology.performance_processors;
+        const uint32_t processable_count =
+            !low_priority && processors.size() > 1
+                ? static_cast<uint32_t>(processors.size() - 1)
+                : static_cast<uint32_t>(processors.size());
+        const uint32_t candidate = processable_count == 0
             ? g_topology.cores[index % g_topology.cores.size()].processor
-            : processors[index % count];
+            : processors[(!low_priority ? 1u : 0u) + index % processable_count];
         const DWORD previous = SetThreadIdealProcessor(thread, candidate);
         if (previous != static_cast<DWORD>(-1)) {
             if (processor != nullptr) {

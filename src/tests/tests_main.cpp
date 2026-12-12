@@ -84,6 +84,10 @@ void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
     Expect(vic3::process::DefaultTopologyWorkerLimit(topology) ==
                performance + efficiency / 2,
            "default worker budget favors performance cores");
+    Expect(vic3::process::MainThreadReservedWorkerLimit(topology) ==
+               (performance > 1 ? performance - 1 + efficiency / 2
+                                : performance + efficiency / 2),
+           "main-thread budget reserves one performance slot");
 }
 
 void TestTopologyClassification(vic3::cpu::Topology topology) {

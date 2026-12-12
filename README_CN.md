@@ -17,9 +17,8 @@
   索引，重复扫描直接回放。
 - 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
 - 请求 1 毫秒系统定时器精度并关闭 Windows 执行速度节流。
-- 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。混合架构上的默认
-  普通任务预算按物理核计算为 `P + E / 2`，线程放置覆盖全部 SMT 逻辑 CPU；
-  低优先级线程的优先级不超过 `BELOW_NORMAL`。
+- 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。普通任务线程使用
+  首个 P 核之外的逻辑通道；低优先级线程的优先级不超过 `BELOW_NORMAL`。
 - `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
   引擎分支、关键导入函数和 PE 信息。
 - `vic3_probe.exe --zlib` 依据已校验的 `.pdata` 函数边界定位静态 zlib 1.2.11
@@ -67,6 +66,7 @@ build.bat
 缓存和顺序读取提示只在启动窗口内生效，窗口结束后自动旁路。压缩观察由
 `[compression] observe` 控制。任务线程绑定由 `[process] steer_worker_threads`、
 `worker_thread_cap`、`normal_task_threads` 和 `low_priority_task_threads` 控制。
+`[telemetry] sync_counters` 默认关闭，开启后记录临界区进入和线程让出次数。
 zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别与 `canary_level`
 完全一致的流，并接受已校验的 zlib 1.2.11 解压流。
 
