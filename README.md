@@ -23,7 +23,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   and steers the game's main thread to the highest-efficiency CPU core.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
   identity without modifying the executable.
-- `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression functions against
+- `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression and decompression
+  functions against
   validated `.pdata` function boundaries.
 - An optional zlib bridge can route validated level `1` compression and decompression
   streams through zlib-ng 2.3.3 without changing save formats. It remains disabled by
@@ -99,7 +100,7 @@ accelerator log to report `READY`.
 ## Roadmap
 
 - Validated Victoria 3 engine signatures for PhysFS and scripting internals
-- Live Victoria 3 save/load validation for the opt-in deflate bridge
+- Live Victoria 3 save/load validation for the opt-in zlib bridge
 - Task manager and deterministic parallel scheduling hooks
 - Asynchronous local save spool
 - Render and script hotspots after profiler-backed evidence
