@@ -68,16 +68,16 @@ if errorlevel 1 exit /b 1
 copy /Y config\vic3_perf_accel.ini "%OUT%\plugins\vic3_perf_accel.ini" >nul
 
 echo [test] offline unit tests
-"%OUT%\vic3_perf_tests.exe"
+"%OUT%\vic3_perf_tests.exe" || exit /b 1
 if errorlevel 1 exit /b 1
 
 echo [test] local Victoria 3 executable probe
-"%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib
+"%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib || exit /b 1
 if errorlevel 1 exit /b 1
 
 echo [test] proxy host injection path
 del /Q "%OUT%\plugins\vic3_perf_accel.log" 2>nul
-"%OUT%\victoria3.exe"
+"%OUT%\victoria3.exe" || exit /b 1
 if errorlevel 1 exit /b 1
 
 echo [ok] dist is ready in %OUT%
