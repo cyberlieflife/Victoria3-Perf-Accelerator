@@ -1,0 +1,75 @@
+# Victoria 3 Perf Accelerator
+
+面向 Victoria 3 的 Windows x64 原生性能加速器。当前版本基于 Victoria 3 1.15.x，
+不修改游戏脚本、可执行文件和存档文件。
+
+## 当前功能
+
+- `version.dll` 透明代理仅在 `victoria3.exe` 中加载 `plugins\vic3_perf_accel.dll`，
+  同时完整转发系统 `version.dll` 的 17 个导出接口。
+- 插件启动前校验宿主进程名称与 AMD64 PE 映像，任一检查失败即保持关闭。
+- 启动期缓存游戏目录、用户 Mod 目录和 Steam 创意工坊目录中的
+  `GetFileAttributesExW` 查询结果。
+- 启动期对只读 `CreateFileW` 请求增加 `FILE_FLAG_SEQUENTIAL_SCAN`。
+- 请求 1 毫秒系统定时器精度，关闭 Windows 执行速度节流，并把游戏主线程优选到
+  效率等级最高的 CPU。
+- `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
+  引擎分支、关键导入函数和 PE 信息。
+- 离线测试覆盖 PE 解析、特征串扫描、代理转发、插件加载及全部代理导出接口。
+
+本版本暂不挂接 V3 引擎内部函数。每个内部热点都必须先通过 Victoria 3 专属特征解析
+和函数体验证，不能直接套用 HOI4 偏移。
+
+## 构建
+
+需要 Visual Studio 2022 与 MSVC x64 工具链。在仓库目录运行：
+
+```bat
+build.bat
+```
+
+产物生成在 `dist`。
+
+## 安装
+
+1. 完全退出 Victoria 3。
+2. 如果游戏根目录已有 `version.dll`，先备份原文件。
+3. 将 `dist\version.dll` 复制到游戏根目录。
+4. 将 `dist\plugins` 整个目录复制到游戏根目录。
+5. 启动游戏后查看 `plugins\vic3_perf_accel.log`。
+
+加载成功的最后一行应为：
+
+```text
+[READY] Victoria 3 Perf Accelerator active
+```
+
+需要停用时，删除 `version.dll` 与 `plugins\vic3_perf_accel.dll`。如果覆盖过第三方
+代理，恢复对应备份。
+
+## 配置
+
+`plugins\vic3_perf_accel.ini` 控制全部功能。`enabled = 0` 可完全旁路插件。文件元数据
+缓存和顺序读取提示只在启动窗口内生效，窗口结束后自动旁路。
+
+## 验证
+
+```bat
+dist\vic3_perf_tests.exe
+dist\vic3_probe.exe
+```
+
+集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
+文件 API 挂钩和 `READY` 日志：
+
+```bat
+dist\victoria3.exe
+```
+
+## 后续阶段
+
+- Victoria 3 PhysFS 目录索引缓存与验证后的引擎特征
+- `deflate 1.2.11` 压缩桥和存档压缩路径
+- 任务管理器与确定性并行调度
+- 本地存档异步落盘
+- 在有性能剖析证据后接入渲染与脚本热点

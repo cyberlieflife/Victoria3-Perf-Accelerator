@@ -1,0 +1,132 @@
+#include "common/pe_image.h"
+#include "common/win32_utils.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <iostream>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+const std::set<std::string> kInterestingImports = {
+    "CreateFileW",
+    "GetFileAttributesExW",
+    "FindFirstFileW",
+    "FindFirstFileExW",
+    "ReadFile",
+    "SwitchToThread",
+    "SetThreadDescription",
+    "D3D11CreateDevice",
+    "CreateDXGIFactory1",
+    "D3DCompile",
+    "VerQueryValueA",
+};
+
+std::string ReadUtf8Text(const std::wstring& path) {
+    std::ifstream stream(path, std::ios::binary);
+    return stream ? std::string(std::istreambuf_iterator<char>(stream), {}) : std::string{};
+}
+
+std::string Trim(std::string value) {
+    while (!value.empty() && (value.back() == '\r' || value.back() == '\n' || value.back() == ' ')) {
+        value.pop_back();
+    }
+    return value;
+}
+
+std::string WideToAscii(const std::wstring& value) {
+    if (value.empty()) {
+        return {};
+    }
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (bytes <= 1) {
+        return {};
+    }
+    std::string result(static_cast<size_t>(bytes), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, value.c_str(), -1, result.data(), bytes, nullptr, nullptr);
+    result.resize(static_cast<size_t>(bytes - 1));
+    return result;
+}
+
+void PrintUsage() {
+    std::puts("usage: vic3_probe [--exe path] [--game-root path]");
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t** argv) {
+    std::wstring exe_path = L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
+    std::wstring game_root = L"D:\\Steam\\steamapps\\common\\Victoria 3";
+    for (int index = 1; index < argc; ++index) {
+        if (std::wstring(argv[index]) == L"--exe" && index + 1 < argc) {
+            exe_path = argv[++index];
+        } else if (std::wstring(argv[index]) == L"--game-root" && index + 1 < argc) {
+            game_root = argv[++index];
+        } else {
+            PrintUsage();
+            return 2;
+        }
+    }
+
+    vic3::pe::ModuleInfo image{};
+    DWORD inspect_error = ERROR_SUCCESS;
+    if (!vic3::pe::InspectFile(exe_path, image, &inspect_error)) {
+        std::fprintf(stderr, "could not parse PE: %ls error=%u\n", exe_path.c_str(), inspect_error);
+        return 1;
+    }
+
+    std::puts("[victoria3.exe]");
+    std::printf("path=%s\n", image.path.c_str());
+    std::printf("machine=%u (%s)\n", image.machine,
+                image.machine == IMAGE_FILE_MACHINE_AMD64 ? "amd64" : "unexpected");
+    std::printf("image_size=0x%X\n", image.image_size);
+    std::printf("timestamp=0x%08X\n", image.timestamp);
+    std::printf("checksum=0x%08X\n", image.checksum);
+
+    DWORD ignored = 0;
+    const DWORD version_size = GetFileVersionInfoSizeW(exe_path.c_str(), &ignored);
+    std::printf("version_resource_bytes=%u\n", version_size);
+
+    const std::string branch = Trim(ReadUtf8Text(vic3::win32::JoinPath(game_root, L"caligula_branch.txt")));
+    const std::string revision = Trim(ReadUtf8Text(vic3::win32::JoinPath(game_root, L"caligula_rev.txt")));
+    const std::string app_id = Trim(ReadUtf8Text(vic3::win32::JoinPath(game_root, L"steam_appid.txt")));
+    std::printf("branch=%s\n", branch.c_str());
+    std::printf("revision=%s\n", revision.c_str());
+    std::printf("app_id=%s\n", app_id.c_str());
+
+    HANDLE file = CreateFileW(exe_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return 1;
+    }
+    LARGE_INTEGER file_size{};
+    GetFileSizeEx(file, &file_size);
+    HANDLE mapping = CreateFileMappingW(file, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    const void* mapped = mapping != nullptr ? MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, 0) : nullptr;
+    if (mapped == nullptr) {
+        CloseHandle(mapping);
+        CloseHandle(file);
+        return 1;
+    }
+
+    const auto imports = vic3::pe::EnumerateImportNames(mapped);
+    std::printf("import_count=%zu\n", imports.size());
+    std::puts("[relevant_imports]");
+    for (const auto& entry : imports) {
+        if (kInterestingImports.find(entry.name) != kInterestingImports.end()) {
+            const std::string module = WideToAscii(entry.module);
+            std::printf("%s!%s\n", module.c_str(), entry.name.c_str());
+        }
+    }
+
+    UnmapViewOfFile(mapped);
+    CloseHandle(mapping);
+    CloseHandle(file);
+    std::printf("file_size=%lld\n", static_cast<long long>(file_size.QuadPart));
+    return 0;
+}

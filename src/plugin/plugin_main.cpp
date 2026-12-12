@@ -1,0 +1,233 @@
+#include "common/logger.h"
+#include "common/pe_image.h"
+#include "common/win32_utils.h"
+#include "plugin/process_tune.h"
+#include "plugin/startup_vfs.h"
+
+#include <windows.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+HMODULE g_module = nullptr;
+HANDLE g_stop_event = nullptr;
+HANDLE g_init_thread = nullptr;
+volatile LONG g_initializing = 0;
+DWORD g_main_thread_id = 0;
+bool g_ready = false;
+
+std::wstring ParentDirectory(std::wstring path) {
+    path = std::wstring(path.c_str());
+    while (!path.empty() && (path.back() == L'\\' || path.back() == L'/')) {
+        path.pop_back();
+    }
+    const size_t slash = path.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) {
+        return {};
+    }
+    path.resize(slash);
+    return path;
+}
+
+std::wstring DocumentsDirectory() {
+    PWSTR documents = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &documents))) {
+        return {};
+    }
+    std::wstring result(documents);
+    CoTaskMemFree(documents);
+    return result;
+}
+
+DWORD ResolveHostMainThreadId(DWORD fallback) {
+    HMODULE version_module = GetModuleHandleW(L"version.dll");
+    if (version_module == nullptr) {
+        return fallback;
+    }
+    using GetMainThreadIdFn = DWORD(WINAPI*)();
+    const auto function = reinterpret_cast<GetMainThreadIdFn>(
+        GetProcAddress(version_module, "Vic3PerfAcceleratorMainThreadId"));
+    return function != nullptr ? function() : fallback;
+}
+
+uint32_t ProfileUInt(const std::wstring& ini, const wchar_t* section, const wchar_t* key,
+                     uint32_t fallback) {
+    return static_cast<uint32_t>(GetPrivateProfileIntW(section, key, static_cast<INT>(fallback),
+                                                       ini.c_str()));
+}
+
+bool ProfileBool(const std::wstring& ini, const wchar_t* section, const wchar_t* key, bool fallback) {
+    return GetPrivateProfileIntW(section, key, fallback ? 1 : 0, ini.c_str()) != 0;
+}
+
+std::wstring ProfileString(const std::wstring& ini, const wchar_t* section, const wchar_t* key) {
+    wchar_t buffer[32768]{};
+    GetPrivateProfileStringW(section, key, L"", buffer, static_cast<DWORD>(std::size(buffer)),
+                             ini.c_str());
+    return buffer;
+}
+
+std::vector<std::wstring> ResolveRoots(const std::wstring& ini, const std::wstring& game_root,
+                                       const std::wstring& host_directory) {
+    std::vector<std::wstring> roots;
+    roots.push_back(game_root);
+    roots.push_back(host_directory);
+
+    const std::wstring documents = DocumentsDirectory();
+    if (!documents.empty()) {
+        roots.push_back(vic3::win32::JoinPath(
+            documents, L"Paradox Interactive\\Victoria 3"));
+    }
+
+    const std::wstring common_parent = ParentDirectory(game_root);
+    const std::wstring steamapps = ParentDirectory(common_parent);
+    if (!steamapps.empty()) {
+        roots.push_back(vic3::win32::JoinPath(
+            steamapps, L"workshop\\content\\529340"));
+    }
+
+    for (const wchar_t* key : {L"extra_root_1", L"extra_root_2"}) {
+        const std::wstring configured = ProfileString(ini, L"loading", key);
+        if (!configured.empty()) {
+            roots.push_back(configured);
+        }
+    }
+    std::sort(roots.begin(), roots.end());
+    roots.erase(std::unique(roots.begin(), roots.end(), [](const auto& left, const auto& right) {
+        return _wcsicmp(left.c_str(), right.c_str()) == 0;
+    }), roots.end());
+    return roots;
+}
+
+void InitializePlugin() {
+    const std::wstring plugin_directory = vic3::win32::GetModuleDirectory(g_module);
+    const std::wstring log_path = vic3::win32::JoinPath(plugin_directory, L"vic3_perf_accel.log");
+    const std::wstring ini_path = vic3::win32::JoinPath(plugin_directory, L"vic3_perf_accel.ini");
+
+    if (!vic3::logging::Initialize(log_path)) {
+        return;
+    }
+    vic3::logging::Write("INFO", "Victoria 3 Perf Accelerator initializing");
+
+    const std::wstring host_path = vic3::win32::GetModulePath(nullptr);
+    if (!vic3::win32::IsExecutableName(host_path, L"victoria3.exe")) {
+        vic3::logging::Write("ERROR", "host is not victoria3.exe; plugin stays inactive");
+        return;
+    }
+    if (!ProfileBool(ini_path, L"general", L"enabled", true)) {
+        vic3::logging::Write("INFO", "disabled by configuration");
+        return;
+    }
+
+    vic3::pe::ModuleInfo image{};
+    if (!vic3::pe::InspectModule(GetModuleHandleW(nullptr), image) ||
+        image.machine != IMAGE_FILE_MACHINE_AMD64) {
+        vic3::logging::Write("ERROR", "host PE is not a valid AMD64 image");
+        return;
+    }
+
+    vic3::logging::WriteFormat(
+        "INFO", "host path=%s image=0x%X timestamp=0x%08X checksum=0x%08X",
+        image.path.c_str(), image.image_size, image.timestamp, image.checksum);
+
+    const std::wstring host_directory = vic3::win32::GetModuleDirectory(nullptr);
+    const std::wstring game_root = ParentDirectory(host_directory);
+    const std::vector<std::wstring> roots = ResolveRoots(ini_path, game_root, host_directory);
+
+    vic3::process::Config process_config{};
+    process_config.enable_timer_resolution =
+        ProfileBool(ini_path, L"process", L"timer_resolution", true);
+    process_config.disable_power_throttling =
+        ProfileBool(ini_path, L"process", L"power_throttling", true);
+    process_config.steer_main_thread =
+        ProfileBool(ini_path, L"process", L"main_thread_p_core", true);
+    process_config.boost_main_thread_priority =
+        ProfileBool(ini_path, L"process", L"main_thread_above_normal", false);
+    const DWORD host_main_thread_id = ResolveHostMainThreadId(g_main_thread_id);
+    const auto process_status = vic3::process::Initialize(process_config, host_main_thread_id);
+    vic3::logging::WriteFormat(
+        "INFO", "process timer=%u power=%u main_steered=%u ideal_cpu=%u topology=%s",
+        process_status.timer_resolution_set, process_status.power_throttling_disabled,
+        process_status.main_thread_steered, process_status.ideal_processor,
+        process_status.topology_summary.c_str());
+
+    vic3::vfs::Config vfs_config{};
+    vfs_config.file_attribute_cache =
+        ProfileBool(ini_path, L"loading", L"file_attribute_cache", true);
+    vfs_config.sequential_read_hint =
+        ProfileBool(ini_path, L"loading", L"sequential_read_hint", true);
+    vfs_config.cache_ttl_ms = ProfileUInt(ini_path, L"loading", L"cache_ttl_ms", 5000);
+    vfs_config.active_window_ms =
+        ProfileUInt(ini_path, L"loading", L"startup_window_sec", 180) * 1000u;
+    vfs_config.max_cache_entries =
+        ProfileUInt(ini_path, L"loading", L"max_cache_entries", 100000);
+    vfs_config.roots = roots;
+    const auto vfs_status = vic3::vfs::Initialize(vfs_config);
+    vic3::logging::WriteFormat(
+        "INFO", "vfs attributes=%u sequential=%u roots=%zu window_ms=%u",
+        vfs_status.file_attribute_hook, vfs_status.create_file_hook, vfs_status.roots,
+        vfs_status.active_window_ms);
+    for (const auto& root : roots) {
+        vic3::logging::WriteFormat("INFO", "vfs root=%ls", root.c_str());
+    }
+
+    g_ready = true;
+    vic3::logging::Write("READY", "Victoria 3 Perf Accelerator active");
+}
+
+void ShutdownPlugin() {
+    if (!g_ready) {
+        vic3::logging::Shutdown();
+        return;
+    }
+    vic3::vfs::Shutdown();
+    vic3::process::Shutdown();
+    vic3::logging::Write("INFO", "Victoria 3 Perf Accelerator stopped");
+    g_ready = false;
+    vic3::logging::Shutdown();
+}
+
+DWORD WINAPI InitThread(void*) {
+    if (InterlockedCompareExchange(&g_initializing, 1, 0) == 0) {
+        InitializePlugin();
+    }
+    return 0;
+}
+
+}  // namespace
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_module = instance;
+        DisableThreadLibraryCalls(instance);
+        g_main_thread_id = GetCurrentThreadId();
+        g_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (g_stop_event != nullptr) {
+            g_init_thread = CreateThread(nullptr, 0, &InitThread, nullptr, 0, nullptr);
+        }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        if (reserved == nullptr && g_init_thread != nullptr) {
+            SetEvent(g_stop_event);
+            WaitForSingleObject(g_init_thread, 5000);
+        }
+        if (reserved == nullptr) {
+            ShutdownPlugin();
+        }
+        if (g_init_thread != nullptr) {
+            CloseHandle(g_init_thread);
+            g_init_thread = nullptr;
+        }
+        if (g_stop_event != nullptr) {
+            CloseHandle(g_stop_event);
+            g_stop_event = nullptr;
+        }
+    }
+    return TRUE;
+}
