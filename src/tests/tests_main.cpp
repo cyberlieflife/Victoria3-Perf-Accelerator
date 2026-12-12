@@ -107,9 +107,17 @@ void TestVictoriaZlibBridge() {
     }
 
     const auto status =
-        vic3::zlib::StartBridge(image, vic3::zlib::Mode::observe, 1);
+        vic3::zlib::StartBridge(image, vic3::zlib::Mode::canary, 1);
     Expect(status.resolved, "Victoria 3 zlib bridge resolves its targets");
     Expect(status.installed, "Victoria 3 zlib bridge installs function detours");
+    std::vector<std::uint8_t> data(4096, 0x41);
+    std::size_t compressed_size = 0;
+    Expect(vic3::zlib::TestCompressionRoundTrip(data.data(), data.size(),
+                                                &compressed_size),
+           "Victoria 3 zlib canary round trip succeeds");
+    const auto snapshot = vic3::zlib::GetObserveSnapshot();
+    Expect(snapshot.native_init_calls == 1, "canary counts the compressed stream");
+    Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");
     vic3::zlib::StopBridge();
     FreeLibrary(image);
 }

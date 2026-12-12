@@ -9,22 +9,25 @@
 #include <climits>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace vic3::zlib {
 
 namespace {
 
-constexpr unsigned long kNativeStreamMagic = 0x5A4E4731UL;
-
 struct GameStream {
     const std::uint8_t* next_in;
     std::uint32_t avail_in;
-    std::size_t total_in;
+    std::uint32_t total_in;
     std::uint8_t* next_out;
     std::uint32_t avail_out;
-    std::size_t total_out;
+    std::uint32_t total_out;
     const char* msg;
     void* state;
     void* zalloc;
@@ -32,13 +35,15 @@ struct GameStream {
     void* opaque;
     int data_type;
     std::uint32_t adler;
-    unsigned long reserved;
+    std::uint32_t reserved;
 };
 
-static_assert(sizeof(GameStream) == sizeof(zng_stream),
-              "Victoria 3 and zlib-ng stream layouts must match");
-static_assert(offsetof(GameStream, reserved) == offsetof(zng_stream, reserved),
-              "Victoria 3 stream marker offset must match");
+static_assert(sizeof(GameStream) == 0x58,
+              "Victoria 3 deflate stream size must match the game ABI");
+
+struct NativeAdapter {
+    zng_stream stream{};
+};
 
 using DeflateInit2Fn = int (*)(void*, int, int, int, int, int, const char*, int);
 using DeflateFn = int (*)(void*, int);
@@ -48,6 +53,8 @@ using DeflateEndFn = int (*)(void*);
 vic3::hook::FunctionHookManager g_hooks;
 Mode g_mode = Mode::disabled;
 int g_canary_level = -1;
+std::mutex g_native_streams_mutex;
+std::unordered_map<void*, std::unique_ptr<NativeAdapter>> g_native_streams;
 DeflateInit2Fn g_original_init2 = nullptr;
 DeflateFn g_original_deflate = nullptr;
 DeflateResetFn g_original_reset = nullptr;
@@ -65,10 +72,55 @@ std::atomic<std::uint64_t> g_original_fallbacks{0};
 std::atomic<int> g_first_level{INT_MAX};
 std::atomic<int> g_first_window_bits{INT_MAX};
 std::atomic<int> g_first_strategy{INT_MAX};
+#ifdef VIC3_PERF_TESTING
+void* g_hook_target_init2 = nullptr;
+void* g_hook_target_deflate = nullptr;
+void* g_hook_target_end = nullptr;
+#endif
 
-bool IsNativeStream(void* stream) {
-    return stream != nullptr &&
-           reinterpret_cast<GameStream*>(stream)->reserved == kNativeStreamMagic;
+NativeAdapter* FindNativeAdapter(void* stream) {
+    if (stream == nullptr) {
+        return nullptr;
+    }
+    std::lock_guard lock(g_native_streams_mutex);
+    const auto iterator = g_native_streams.find(stream);
+    return iterator == g_native_streams.end() ? nullptr : iterator->second.get();
+}
+
+void SyncGameToNative(const GameStream& game, zng_stream& native) {
+    native.next_in = game.next_in;
+    native.avail_in = game.avail_in;
+    native.total_in = game.total_in;
+    native.next_out = game.next_out;
+    native.avail_out = game.avail_out;
+    native.total_out = game.total_out;
+    native.data_type = game.data_type;
+    native.adler = game.adler;
+}
+
+void SyncNativeToGame(const zng_stream& native, GameStream& game) {
+    game.next_in = native.next_in;
+    game.avail_in = native.avail_in;
+    game.total_in = static_cast<std::uint32_t>(native.total_in);
+    game.next_out = native.next_out;
+    game.avail_out = native.avail_out;
+    game.total_out = static_cast<std::uint32_t>(native.total_out);
+    game.msg = native.msg;
+    game.data_type = native.data_type;
+    game.adler = native.adler;
+}
+
+void RegisterNativeStream(void* game_stream, std::unique_ptr<NativeAdapter> adapter) {
+    std::lock_guard lock(g_native_streams_mutex);
+    g_native_streams[game_stream] = std::move(adapter);
+}
+
+void RemoveNativeStream(void* game_stream) {
+    if (game_stream == nullptr) {
+        return;
+    }
+    std::lock_guard lock(g_native_streams_mutex);
+    g_native_streams.erase(game_stream);
 }
 
 void RecordFallback() {
@@ -86,13 +138,14 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
     if (g_mode == Mode::canary && level == g_canary_level &&
         stream != nullptr && version != nullptr &&
         std::strcmp(version, "1.2.11") == 0 &&
-        stream_size == static_cast<int>(sizeof(GameStream))) {
+        stream_size == 0x58) {
         g_native_init_calls.fetch_add(1, std::memory_order_relaxed);
-        zng_stream* native_stream = reinterpret_cast<zng_stream*>(stream);
-        const int result = zng_deflateInit2(native_stream, level, method,
+        auto adapter = std::make_unique<NativeAdapter>();
+        const int result = zng_deflateInit2(&adapter->stream, level, method,
                                            window_bits, mem_level, strategy);
         if (result == Z_OK) {
-            reinterpret_cast<GameStream*>(stream)->reserved = kNativeStreamMagic;
+            SyncGameToNative(*static_cast<GameStream*>(stream), adapter->stream);
+            RegisterNativeStream(stream, std::move(adapter));
         } else {
             g_native_init_failures.fetch_add(1, std::memory_order_relaxed);
         }
@@ -108,9 +161,13 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
 int HookDeflate(void* stream, int flush) {
     g_deflate_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (IsNativeStream(stream)) {
+        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
             g_native_deflate_calls.fetch_add(1, std::memory_order_relaxed);
-            return zng_deflate(reinterpret_cast<zng_stream*>(stream), flush);
+            auto& game = *static_cast<GameStream*>(stream);
+            SyncGameToNative(game, adapter->stream);
+            const int result = zng_deflate(&adapter->stream, flush);
+            SyncNativeToGame(adapter->stream, game);
+            return result;
         }
         RecordFallback();
     }
@@ -120,9 +177,9 @@ int HookDeflate(void* stream, int flush) {
 int HookDeflateReset(void* stream) {
     g_reset_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (IsNativeStream(stream)) {
+        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
             g_native_reset_calls.fetch_add(1, std::memory_order_relaxed);
-            return zng_deflateReset(reinterpret_cast<zng_stream*>(stream));
+            return zng_deflateReset(&adapter->stream);
         }
         RecordFallback();
     }
@@ -132,13 +189,10 @@ int HookDeflateReset(void* stream) {
 int HookDeflateEnd(void* stream) {
     g_end_calls.fetch_add(1, std::memory_order_relaxed);
     if (g_mode == Mode::canary) {
-        if (IsNativeStream(stream)) {
+        if (NativeAdapter* adapter = FindNativeAdapter(stream)) {
             g_native_end_calls.fetch_add(1, std::memory_order_relaxed);
-            const int result =
-                zng_deflateEnd(reinterpret_cast<zng_stream*>(stream));
-            if (stream != nullptr) {
-                reinterpret_cast<GameStream*>(stream)->reserved = 0;
-            }
+            const int result = zng_deflateEnd(&adapter->stream);
+            RemoveNativeStream(stream);
             return result;
         }
         RecordFallback();
@@ -162,6 +216,40 @@ bool HasSingleTarget(const Resolution* resolution) {
 
 }  // namespace
 
+#ifdef VIC3_PERF_TESTING
+bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
+                              std::size_t* compressed_size) {
+    if (data == nullptr || compressed_size == nullptr || g_original_init2 == nullptr ||
+        g_original_deflate == nullptr || g_original_end == nullptr) {
+        return false;
+    }
+    GameStream stream{};
+    if (reinterpret_cast<DeflateInit2Fn>(g_hook_target_init2)(
+            &stream, 1, Z_DEFLATED, 15, 8, Z_DEFAULT_STRATEGY,
+            "1.2.11", 0x58) != Z_OK) {
+        std::fprintf(stderr, "test zlib init failed state=%p size=%d version=%s\n",
+                     stream.state, static_cast<int>(sizeof(GameStream)), "1.2.11");
+        return false;
+    }
+    std::vector<std::uint8_t> output(size * 2 + 1024);
+    stream.next_in = data;
+    stream.avail_in = static_cast<std::uint32_t>(size);
+    stream.next_out = output.data();
+    stream.avail_out = static_cast<std::uint32_t>(output.size());
+    int status = Z_OK;
+    while (status == Z_OK) {
+        status = reinterpret_cast<DeflateFn>(g_hook_target_deflate)(&stream, Z_FINISH);
+    }
+    *compressed_size = stream.total_out;
+    if (status != Z_STREAM_END) {
+        std::fprintf(stderr, "test zlib deflate failed status=%d avail_in=%u avail_out=%u\n",
+                     status, stream.avail_in, stream.avail_out);
+    }
+    reinterpret_cast<DeflateEndFn>(g_hook_target_end)(&stream);
+    return status == Z_STREAM_END;
+}
+#endif
+
 ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
     ObserveStatus status{};
     status.mode = mode;
@@ -183,6 +271,11 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
     g_canary_level = canary_level;
 
     const auto* base = static_cast<const std::uint8_t*>(image);
+#ifdef VIC3_PERF_TESTING
+    g_hook_target_init2 = const_cast<std::uint8_t*>(base) + init2->rvas.front();
+    g_hook_target_deflate = const_cast<std::uint8_t*>(base) + deflate->rvas.front();
+    g_hook_target_end = const_cast<std::uint8_t*>(base) + end->rvas.front();
+#endif
     if (!g_hooks.Initialize() ||
         !g_hooks.Create(const_cast<std::uint8_t*>(base) + init2->rvas.front(),
                         reinterpret_cast<void*>(&HookDeflateInit2),
@@ -212,6 +305,10 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
 
 void StopBridge() {
     g_hooks.Uninstall();
+    {
+        std::lock_guard lock(g_native_streams_mutex);
+        g_native_streams.clear();
+    }
     g_original_init2 = nullptr;
     g_original_deflate = nullptr;
     g_original_reset = nullptr;

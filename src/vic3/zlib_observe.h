@@ -2,9 +2,15 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 
 namespace vic3::zlib {
+
+#ifdef VIC3_PERF_TESTING
+bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
+                              std::size_t* compressed_size);
+#endif
 
 enum class Mode : std::uint32_t {
     disabled = 0,
