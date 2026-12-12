@@ -108,16 +108,48 @@ def check_budget(path: Path, max_lock_share: float, max_task_share: float) -> in
     return 0 if lock_share <= max_lock_share and task_share <= max_task_share else 1
 
 
+def hotspots(path: Path, top: int) -> int:
+    frames: set[str] = set()
+    totals: dict[str, int] = defaultdict(int)
+    locks: dict[str, int] = defaultdict(int)
+    calls: dict[str, int] = defaultdict(int)
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            task = row["task"]
+            frames.add(row["frame"])
+            totals[task] += int(row["milliseconds"])
+            locks[task] += int(row["longest_lock"])
+            calls[task] += int(row["calls"])
+
+    ranked = sorted(
+        totals,
+        key=lambda task: (locks[task] * 2 + totals[task], totals[task]),
+        reverse=True,
+    )
+    print("task\ttotal_ms\tlock_ms\tlock_share\tcalls\tcadence_frames")
+    for task in ranked[:top]:
+        cadence = len(frames) / calls[task] if calls[task] else 0.0
+        print(
+            f"{task}\t{totals[task]}\t{locks[task]}"
+            f"\t{percent(locks[task], totals[task]):.1f}%"
+            f"\t{calls[task]}\t{cadence:.2f}"
+        )
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("csv", type=Path)
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--hotspots", action="store_true")
     parser.add_argument("--max-lock-share", type=float, default=95.0)
     parser.add_argument("--max-task-share", type=float, default=20.0)
     args = parser.parse_args()
     if args.check:
         return check_budget(args.csv, args.max_lock_share, args.max_task_share)
+    if args.hotspots:
+        return hotspots(args.csv, max(1, args.top))
     return summarize(args.csv, max(1, args.top))
 
 

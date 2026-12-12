@@ -108,6 +108,12 @@ largest task exceeds the default budget (`95%` and `20%`):
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
+For lock-weighted candidates and their frame cadence, use `--hotspots`:
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
+```
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat

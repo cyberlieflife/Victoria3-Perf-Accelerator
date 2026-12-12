@@ -90,6 +90,12 @@ D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
+需要按锁等待加权排序并查看调用周期时加 `--hotspots`：
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
+```
+
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
 文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
 绑定统计和 `READY` 日志：
