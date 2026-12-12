@@ -1,13 +1,12 @@
 #include "plugin/process_tune.h"
 
+#include "common/cpu_topology.h"
+
 #include <processthreadsapi.h>
 #include <timeapi.h>
 
-#include <algorithm>
+#include <atomic>
 #include <cstdio>
-#include <memory>
-#include <new>
-#include <vector>
 
 namespace vic3::process {
 
@@ -18,62 +17,31 @@ bool g_timer_period_active = false;
 bool g_execution_state_active = false;
 bool g_thread_execution_state_active = false;
 DWORD g_main_thread_id = 0;
+std::atomic<std::uint32_t> g_worker_steer_index{0};
+std::atomic<std::uint32_t> g_low_priority_steer_index{0};
+vic3::cpu::Topology g_topology{};
 
 bool SelectIdealProcessor(uint32_t& processor, uint8_t& efficiency, std::string& summary) {
-    DWORD bytes = 0;
-    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &bytes);
-    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || bytes == 0) {
-        return false;
-    }
-    std::unique_ptr<std::uint8_t[]> buffer(new (std::nothrow) std::uint8_t[bytes]);
-    if (buffer == nullptr ||
-        GetLogicalProcessorInformationEx(RelationProcessorCore,
-                                         reinterpret_cast<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(buffer.get()),
-                                         &bytes) == FALSE) {
-        return false;
-    }
-
-    uint8_t best_efficiency = 0;
-    uint32_t best_processor = 0;
-    uint32_t core_count = 0;
-    const std::uint8_t* cursor = buffer.get();
-    const std::uint8_t* end = cursor + bytes;
-    while (cursor < end) {
-        const auto* relation = reinterpret_cast<const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*>(cursor);
-        if (relation->Relationship == RelationProcessorCore) {
-            ++core_count;
-            const PROCESSOR_RELATIONSHIP& core = relation->Processor;
-            for (WORD group = 0; group < core.GroupCount; ++group) {
-                KAFFINITY mask = core.GroupMask[group].Mask;
-                if (mask == 0) {
-                    continue;
-                }
-                for (uint32_t bit = 0; bit < 64; ++bit) {
-                    if ((mask & (static_cast<KAFFINITY>(1) << bit)) == 0) {
-                        continue;
-                    }
-                    const uint32_t candidate = (static_cast<uint32_t>(core.GroupMask[group].Group) << 6) | bit;
-                    if (core.EfficiencyClass >= best_efficiency) {
-                        best_efficiency = core.EfficiencyClass;
-                        best_processor = candidate;
-                    }
-                    break;
-                }
-            }
-        }
-        if (relation->Size == 0) {
-            break;
-        }
-        cursor += relation->Size;
-    }
-
+    g_topology = vic3::cpu::Inspect();
+    const uint32_t core_count = static_cast<uint32_t>(g_topology.cores.size());
     char text[96]{};
-    std::snprintf(text, sizeof(text), "cores=%u efficiency_class=%u ideal_cpu=%u",
-                  core_count, static_cast<unsigned>(best_efficiency), best_processor);
+    std::snprintf(text, sizeof(text), "cores=%u performance=%u efficiency=%u max_class=%u",
+                  core_count,
+                  static_cast<unsigned>(g_topology.performance_processors.size()),
+                  static_cast<unsigned>(g_topology.efficiency_processors.size()),
+                  static_cast<unsigned>(g_topology.max_efficiency_class));
     summary.assign(text);
-    processor = best_processor;
-    efficiency = best_efficiency;
-    return core_count != 0;
+    processor = g_topology.primary_performance_processor();
+    efficiency = 0;
+    return !g_topology.empty();
+}
+
+uint32_t DefaultWorkerLimit(const Config& config) {
+    const uint32_t topology_limit = DefaultTopologyWorkerLimit(g_topology);
+    if (config.worker_thread_limit != 0) {
+        return std::min<uint32_t>(config.worker_thread_limit, topology_limit);
+    }
+    return topology_limit;
 }
 
 bool DisablePowerThrottling() {
@@ -120,8 +88,35 @@ void ConfigureMainThread(const Config& config, DWORD main_thread_id, Status& sta
 
 }  // namespace
 
+uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology) {
+    const uint32_t performance = static_cast<uint32_t>(
+        topology.performance_processors.size());
+    const uint32_t efficiency = static_cast<uint32_t>(
+        topology.efficiency_processors.size());
+    if (performance != 0) {
+        return performance + efficiency / 2;
+    }
+    return std::max<uint32_t>(1, static_cast<uint32_t>(topology.cores.size()));
+}
+
 Status Initialize(const Config& config, DWORD main_thread_id) {
     g_main_thread_id = main_thread_id;
+    SelectIdealProcessor(g_status.ideal_processor, g_status.main_core_efficiency,
+                         g_status.topology_summary);
+    g_status.performance_cores = static_cast<uint32_t>(
+        g_topology.performance_processors.size());
+    g_status.efficiency_cores = static_cast<uint32_t>(
+        g_topology.efficiency_processors.size());
+    g_status.worker_thread_limit = DefaultWorkerLimit(config);
+    g_status.worker_thread_limit_derived = g_status.worker_thread_limit;
+    g_status.normal_task_thread_limit =
+        config.normal_task_thread_limit != 0
+            ? config.normal_task_thread_limit
+            : g_status.worker_thread_limit;
+    g_status.low_priority_task_thread_limit =
+        config.low_priority_task_thread_limit != 0
+            ? config.low_priority_task_thread_limit
+            : static_cast<uint32_t>(g_topology.efficiency_processors.size());
     if (config.enable_timer_resolution) {
         g_timer_period_active = timeBeginPeriod(1) == TIMERR_NOERROR;
         g_status.timer_resolution_set = g_timer_period_active;
@@ -144,7 +139,33 @@ void Shutdown() {
     g_execution_state_active = false;
     g_thread_execution_state_active = false;
     g_main_thread_id = 0;
+    g_worker_steer_index.store(0, std::memory_order_relaxed);
+    g_low_priority_steer_index.store(0, std::memory_order_relaxed);
+    g_topology = {};
     g_status = {};
+}
+
+bool SteerTaskThread(HANDLE thread, bool low_priority, uint32_t* processor) {
+    if (!g_topology.empty() && thread != nullptr) {
+        const auto& processors = low_priority
+            ? g_topology.efficiency_processors
+            : g_topology.performance_processors;
+        const uint32_t count = static_cast<uint32_t>(processors.size());
+        auto& steer_index =
+            low_priority ? g_low_priority_steer_index : g_worker_steer_index;
+        const uint32_t index = steer_index.fetch_add(1, std::memory_order_relaxed);
+        const uint32_t candidate = count == 0
+            ? g_topology.cores[index % g_topology.cores.size()].processor
+            : processors[index % count];
+        const DWORD previous = SetThreadIdealProcessor(thread, candidate);
+        if (previous != static_cast<DWORD>(-1)) {
+            if (processor != nullptr) {
+                *processor = candidate;
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace vic3::process

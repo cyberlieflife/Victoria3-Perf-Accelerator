@@ -1,6 +1,9 @@
 #include "common/pe_image.h"
 #include "common/pattern_scan.h"
 #include "common/function_hook.h"
+#include "common/cpu_topology.h"
+#include "plugin/process_tune.h"
+#include "plugin/task_scheduler.h"
 #include "tests/zlib_legacy.h"
 #include "vic3/zlib_observe.h"
 
@@ -71,6 +74,69 @@ void TestPeInspection() {
            "current module has a valid PE header");
     Expect(image.machine == IMAGE_FILE_MACHINE_AMD64, "current module is amd64");
     Expect(image.image_size != 0, "image size is present");
+}
+
+void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
+    const uint32_t performance =
+        static_cast<uint32_t>(topology.performance_processors.size());
+    const uint32_t efficiency =
+        static_cast<uint32_t>(topology.efficiency_processors.size());
+    Expect(vic3::process::DefaultTopologyWorkerLimit(topology) ==
+               performance + efficiency / 2,
+           "default worker budget favors performance cores");
+}
+
+void TestTopologyClassification(vic3::cpu::Topology topology) {
+    topology.cores = {
+        {0, 0, vic3::cpu::CoreKind::unknown},
+        {1, 1, vic3::cpu::CoreKind::unknown},
+        {2, 1, vic3::cpu::CoreKind::unknown},
+    };
+    topology.max_efficiency_class = 1;
+    topology.performance_processors.clear();
+    topology.efficiency_processors.clear();
+    vic3::cpu::ClassifyCores(topology);
+    Expect(vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency) == 1,
+           "lower efficiency classes are efficiency cores");
+    Expect(vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance) == 2,
+           "highest efficiency class is the performance tier");
+}
+
+void TestCpuTopology() {
+    const auto topology = vic3::cpu::Inspect();
+    Expect(!topology.empty(), "CPU topology is available");
+    Expect(topology.performance_processors.size() == 4,
+           "hybrid topology identifies four performance cores");
+    Expect(topology.efficiency_processors.size() == 8,
+           "hybrid topology identifies eight efficiency cores");
+    TestTopologyClassification(topology);
+    TestTopologyPolicy(topology);
+}
+
+void TestSyntheticTopologyPolicy() {
+    vic3::cpu::Topology topology{};
+    topology.cores.resize(12);
+    topology.performance_processors.resize(4);
+    topology.efficiency_processors.resize(8);
+    TestTopologyPolicy(topology);
+}
+
+void TestTaskClassification() {
+    Expect(vic3::scheduler::ClassifyWorker(L"Task_P_N 1") ==
+               vic3::scheduler::WorkerKind::normal,
+           "Task_P_N is a normal task worker");
+    Expect(vic3::scheduler::ClassifyWorker(L"Task_N 3") ==
+               vic3::scheduler::WorkerKind::normal,
+           "Task_N is a normal task worker");
+    Expect(vic3::scheduler::ClassifyWorker(L"Task_P_BN 1") ==
+               vic3::scheduler::WorkerKind::low_priority,
+           "Task_P_BN is a low-priority task worker");
+    Expect(vic3::scheduler::ClassifyWorker(L"Task_BN 3") ==
+               vic3::scheduler::WorkerKind::low_priority,
+           "Task_BN is a low-priority task worker");
+    Expect(vic3::scheduler::ClassifyWorker(L"Task_Render") ==
+               vic3::scheduler::WorkerKind::none,
+           "render workers stay outside task steering");
 }
 
 __declspec(noinline) int TestHookTarget(int value) {
@@ -357,6 +423,9 @@ void TestRealVictoriaSavePath() {
 int wmain() {
     TestPatternScanner();
     TestPeInspection();
+    TestCpuTopology();
+    TestSyntheticTopologyPolicy();
+    TestTaskClassification();
     TestFunctionHook();
     TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();
