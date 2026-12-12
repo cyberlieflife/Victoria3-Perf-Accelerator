@@ -13,13 +13,15 @@
 - 启动期对只读 `CreateFileW` 请求增加 `FILE_FLAG_SEQUENTIAL_SCAN`。
 - 启动期缓存 `FindFirstFileW` 与 `FindFirstFileExW` 的失败查询，不保留成功枚举的
   目录句柄。
+- 完整遍历过的 `FindFirstFileW` 与 `FindFirstFileExW` 结果会在启动期转为内存目录
+  索引，重复扫描直接回放。
 - 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
 - 请求 1 毫秒系统定时器精度，关闭 Windows 执行速度节流，并把游戏主线程优选到
   效率等级最高的 CPU。
 - `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
   引擎分支、关键导入函数和 PE 信息。
 - 离线测试覆盖 PE 解析、特征串扫描、代理转发、插件加载、目录缓存正确性、命中统计
-  及全部代理导出接口。
+  完整目录枚举回放及全部代理导出接口。
 
 本版本暂不挂接 V3 引擎内部函数。每个内部热点都必须先通过 Victoria 3 专属特征解析
 和函数体验证，不能直接套用 HOI4 偏移。
@@ -72,7 +74,7 @@ dist\victoria3.exe
 
 ## 后续阶段
 
-- 完整 Victoria 3 PhysFS 目录索引缓存与验证后的引擎特征
+- 验证后的 Victoria 3 PhysFS 与脚本引擎内部特征
 - `deflate 1.2.11` 压缩桥和存档压缩路径
 - 任务管理器与确定性并行调度
 - 本地存档异步落盘

@@ -11,6 +11,9 @@ struct Snapshot {
     std::uint64_t attribute_cache_misses;
     std::uint64_t directory_miss_hits;
     std::uint64_t directory_miss_misses;
+    std::uint64_t directory_listing_hits;
+    std::uint64_t directory_listing_stores;
+    std::uint64_t directory_listing_fallbacks;
     std::uint64_t sequential_read_hints;
     std::uint64_t large_fetch_hints;
 };
@@ -22,6 +25,12 @@ void RecordAttributeMiss();
 void RecordDirectoryMissHit();
 
 void RecordDirectoryMissMiss();
+
+void RecordDirectoryListingHit();
+
+void RecordDirectoryListingStore();
+
+void RecordDirectoryListingFallback();
 
 void RecordSequentialReadHint();
 

@@ -18,6 +18,8 @@ const std::set<std::string> kInterestingImports = {
     "GetFileAttributesExW",
     "FindFirstFileW",
     "FindFirstFileExW",
+    "FindNextFileW",
+    "FindClose",
     "ReadFile",
     "SwitchToThread",
     "SetThreadDescription",

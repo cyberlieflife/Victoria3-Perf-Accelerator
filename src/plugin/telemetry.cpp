@@ -10,6 +10,9 @@ std::atomic<std::uint64_t> g_attribute_cache_hits{0};
 std::atomic<std::uint64_t> g_attribute_cache_misses{0};
 std::atomic<std::uint64_t> g_directory_miss_hits{0};
 std::atomic<std::uint64_t> g_directory_miss_misses{0};
+std::atomic<std::uint64_t> g_directory_listing_hits{0};
+std::atomic<std::uint64_t> g_directory_listing_stores{0};
+std::atomic<std::uint64_t> g_directory_listing_fallbacks{0};
 std::atomic<std::uint64_t> g_sequential_read_hints{0};
 std::atomic<std::uint64_t> g_large_fetch_hints{0};
 
@@ -31,6 +34,18 @@ void RecordDirectoryMissMiss() {
     g_directory_miss_misses.fetch_add(1, std::memory_order_relaxed);
 }
 
+void RecordDirectoryListingHit() {
+    g_directory_listing_hits.fetch_add(1, std::memory_order_relaxed);
+}
+
+void RecordDirectoryListingStore() {
+    g_directory_listing_stores.fetch_add(1, std::memory_order_relaxed);
+}
+
+void RecordDirectoryListingFallback() {
+    g_directory_listing_fallbacks.fetch_add(1, std::memory_order_relaxed);
+}
+
 void RecordSequentialReadHint() {
     g_sequential_read_hints.fetch_add(1, std::memory_order_relaxed);
 }
@@ -45,6 +60,9 @@ Snapshot GetSnapshot() {
         g_attribute_cache_misses.load(std::memory_order_relaxed),
         g_directory_miss_hits.load(std::memory_order_relaxed),
         g_directory_miss_misses.load(std::memory_order_relaxed),
+        g_directory_listing_hits.load(std::memory_order_relaxed),
+        g_directory_listing_stores.load(std::memory_order_relaxed),
+        g_directory_listing_fallbacks.load(std::memory_order_relaxed),
         g_sequential_read_hints.load(std::memory_order_relaxed),
         g_large_fetch_hints.load(std::memory_order_relaxed),
     };

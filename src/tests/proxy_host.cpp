@@ -11,6 +11,11 @@
 
 namespace {
 
+struct EnumerationResult {
+    DWORD count = 0;
+    WIN32_FIND_DATAW first{};
+};
+
 bool FileContains(const std::wstring& path, const std::string& expected) {
     HANDLE file = CreateFileW(path.c_str(), GENERIC_READ,
                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -28,6 +33,39 @@ bool FileContains(const std::wstring& path, const std::string& expected) {
     }
     const std::string contents(buffer, bytes_read);
     return contents.find(expected) != std::string::npos;
+}
+
+bool EnumerateWithFindFirstFileW(const std::wstring& pattern, EnumerationResult& result) {
+    WIN32_FIND_DATAW data{};
+    HANDLE handle = FindFirstFileW(pattern.c_str(), &data);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    result.first = data;
+    result.count = 1;
+    while (FindNextFileW(handle, &data)) {
+        ++result.count;
+    }
+    const DWORD next_error = GetLastError();
+    FindClose(handle);
+    return next_error == ERROR_NO_MORE_FILES;
+}
+
+bool EnumerateWithFindFirstFileExW(const std::wstring& pattern, EnumerationResult& result) {
+    WIN32_FIND_DATAW data{};
+    HANDLE handle = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &data,
+                                     FindExSearchNameMatch, nullptr, 0);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    result.first = data;
+    result.count = 1;
+    while (FindNextFileW(handle, &data)) {
+        ++result.count;
+    }
+    const DWORD next_error = GetLastError();
+    FindClose(handle);
+    return next_error == ERROR_NO_MORE_FILES;
 }
 
 bool ExerciseStartupFileApis(const std::wstring& directory) {
@@ -71,17 +109,23 @@ bool ExerciseStartupFileApis(const std::wstring& directory) {
     }
     CloseHandle(handle);
 
-    WIN32_FIND_DATAW find_data{};
-    handle = FindFirstFileW(plugin_pattern.c_str(), &find_data);
-    if (handle == INVALID_HANDLE_VALUE) {
-        std::fprintf(stderr, "FindFirstFileW existing pattern failed: %u\n", GetLastError());
+    EnumerationResult find_first{};
+    EnumerationResult find_replay{};
+    if (!EnumerateWithFindFirstFileW(plugin_pattern, find_first) ||
+        !EnumerateWithFindFirstFileW(plugin_pattern, find_replay) ||
+        find_first.count != find_replay.count ||
+        _wcsicmp(find_first.first.cFileName, find_replay.first.cFileName) != 0) {
+        std::fprintf(stderr, "FindFirstFileW listing cache changed results\n");
         return false;
     }
-    FindClose(handle);
 
-    const HANDLE find_missing_first = FindFirstFileW(missing_pattern.c_str(), &find_data);
+    WIN32_FIND_DATAW find_missing_data_first{};
+    WIN32_FIND_DATAW find_missing_data_second{};
+    const HANDLE find_missing_first =
+        FindFirstFileW(missing_pattern.c_str(), &find_missing_data_first);
     const DWORD find_missing_error_first = GetLastError();
-    const HANDLE find_missing_second = FindFirstFileW(missing_pattern.c_str(), &find_data);
+    const HANDLE find_missing_second =
+        FindFirstFileW(missing_pattern.c_str(), &find_missing_data_second);
     const DWORD find_missing_error_second = GetLastError();
     if (find_missing_first != INVALID_HANDLE_VALUE ||
         find_missing_second != INVALID_HANDLE_VALUE ||
@@ -90,26 +134,28 @@ bool ExerciseStartupFileApis(const std::wstring& directory) {
         return false;
     }
 
-    WIN32_FIND_DATAW find_data_ex{};
-    handle = FindFirstFileExW(plugin_pattern.c_str(), FindExInfoBasic, &find_data_ex,
-                              FindExSearchNameMatch, nullptr, 0);
-    if (handle == INVALID_HANDLE_VALUE) {
-        std::fprintf(stderr, "FindFirstFileExW existing pattern failed: %u\n", GetLastError());
+    EnumerationResult find_ex_first{};
+    EnumerationResult find_ex_replay{};
+    if (!EnumerateWithFindFirstFileExW(plugin_pattern, find_ex_first) ||
+        !EnumerateWithFindFirstFileExW(plugin_pattern, find_ex_replay) ||
+        find_ex_first.count != find_ex_replay.count ||
+        _wcsicmp(find_ex_first.first.cFileName, find_ex_replay.first.cFileName) != 0) {
+        std::fprintf(stderr, "FindFirstFileExW listing cache changed results\n");
         return false;
     }
-    FindClose(handle);
 
     WIN32_FIND_DATAW missing_ex_first{};
     WIN32_FIND_DATAW missing_ex_second{};
-    const HANDLE find_ex_first = FindFirstFileExW(
+    const HANDLE find_ex_missing_first = FindFirstFileExW(
         missing_pattern.c_str(), FindExInfoBasic, &missing_ex_first,
         FindExSearchNameMatch, nullptr, 0);
     const DWORD find_ex_error_first = GetLastError();
-    const HANDLE find_ex_second = FindFirstFileExW(
+    const HANDLE find_ex_missing_second = FindFirstFileExW(
         missing_pattern.c_str(), FindExInfoBasic, &missing_ex_second,
         FindExSearchNameMatch, nullptr, 0);
     const DWORD find_ex_error_second = GetLastError();
-    if (find_ex_first != INVALID_HANDLE_VALUE || find_ex_second != INVALID_HANDLE_VALUE ||
+    if (find_ex_missing_first != INVALID_HANDLE_VALUE ||
+        find_ex_missing_second != INVALID_HANDLE_VALUE ||
         find_ex_error_first != find_ex_error_second) {
         std::fprintf(stderr, "FindFirstFileExW negative cache changed results\n");
         return false;
@@ -133,15 +179,20 @@ bool CheckTelemetry() {
     vic3::telemetry::Snapshot snapshot{};
     get_telemetry(&snapshot);
     std::printf(
-        "telemetry attribute=%llu/%llu directory=%llu/%llu sequential=%llu large_fetch=%llu\n",
+        "telemetry attribute=%llu/%llu directory=%llu/%llu listing=%llu/%llu/%llu "
+        "sequential=%llu large_fetch=%llu\n",
         static_cast<unsigned long long>(snapshot.attribute_cache_hits),
         static_cast<unsigned long long>(snapshot.attribute_cache_misses),
         static_cast<unsigned long long>(snapshot.directory_miss_hits),
         static_cast<unsigned long long>(snapshot.directory_miss_misses),
+        static_cast<unsigned long long>(snapshot.directory_listing_hits),
+        static_cast<unsigned long long>(snapshot.directory_listing_stores),
+        static_cast<unsigned long long>(snapshot.directory_listing_fallbacks),
         static_cast<unsigned long long>(snapshot.sequential_read_hints),
         static_cast<unsigned long long>(snapshot.large_fetch_hints));
     return snapshot.attribute_cache_hits != 0 && snapshot.attribute_cache_misses != 0 &&
            snapshot.directory_miss_hits != 0 && snapshot.directory_miss_misses != 0 &&
+           snapshot.directory_listing_hits != 0 && snapshot.directory_listing_stores != 0 &&
            snapshot.sequential_read_hints != 0 && snapshot.large_fetch_hints != 0;
 }
 

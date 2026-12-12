@@ -15,6 +15,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   window.
 - Repeated failed `FindFirstFileW` and `FindFirstFileExW` probes are cached without
   retaining successful enumeration handles.
+- Complete `FindFirstFileW` and `FindFirstFileExW` traversals are replayed from an
+  in-memory directory index on repeated startup scans.
 - Basic `FindFirstFileExW` queries use `FIND_FIRST_EX_LARGE_FETCH` during the startup
   window.
 - The process requests a 1 ms timer period, disables Windows execution-speed throttling,
@@ -22,7 +24,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
   identity without modifying the executable.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
-  directory cache correctness, telemetry, and the complete `version.dll` export set.
+  directory cache correctness, cached enumerations, telemetry, and the complete
+  `version.dll` export set.
 
 Engine-internal hooks are deliberately excluded from this release. Victoria 3 functions
 must be resolved and validated independently before they can be patched safely.
@@ -85,7 +88,7 @@ accelerator log to report `READY`.
 
 ## Roadmap
 
-- Full Victoria 3 PhysFS directory-index cache and validated engine signatures
+- Validated Victoria 3 engine signatures for PhysFS and scripting internals
 - `deflate 1.2.11` bridge and save compression path
 - Task manager and deterministic parallel scheduling hooks
 - Asynchronous local save spool
