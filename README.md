@@ -27,11 +27,13 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   validated `.pdata` function boundaries.
 - An optional deflate bridge records compression calls through x64 function detours
   and can route validated level `1` streams through zlib-ng 2.3.3 without changing
-  save formats. It is disabled by default.
+  save formats. It remains disabled by default until a live Victoria 3 save/load
+  round trip is verified.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
-  with the original zlib 1.2.11.
+  with the original zlib 1.2.11. On machines with a local Victoria 3 save, the test
+  also decodes its real `gamestate` and verifies a complete zlib-ng round trip.
 
 Engine-internal patches remain opt-in and fail closed. Victoria 3 functions must be
 resolved and validated independently before they can be used safely.
@@ -97,7 +99,7 @@ accelerator log to report `READY`.
 ## Roadmap
 
 - Validated Victoria 3 engine signatures for PhysFS and scripting internals
-- Runtime save-path validation for the opt-in deflate bridge
+- Live Victoria 3 save/load validation for the opt-in deflate bridge
 - Task manager and deterministic parallel scheduling hooks
 - Asynchronous local save spool
 - Render and script hotspots after profiler-backed evidence
