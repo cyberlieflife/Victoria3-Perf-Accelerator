@@ -236,6 +236,52 @@ std::vector<ImportName> EnumerateImportNames(const void* image_pointer) {
     return result;
 }
 
+bool GetSection(const void* image, bool loaded, std::string_view name, SectionRange& output) {
+    ImageLayout layout{};
+    if (image == nullptr || !ParseImage(image, layout) || name.size() > 8) {
+        return false;
+    }
+    const auto* section = IMAGE_FIRST_SECTION(layout.nt);
+    for (WORD index = 0; index < layout.nt->FileHeader.NumberOfSections; ++index, ++section) {
+        char section_name[9]{};
+        std::memcpy(section_name, section->Name, 8);
+        if (name != section_name) {
+            continue;
+        }
+        const std::uint8_t* bytes = loaded
+            ? static_cast<const std::uint8_t*>(image) + section->VirtualAddress
+            : RawRvaToPointer(image, *layout.nt, section->VirtualAddress);
+        if (bytes == nullptr) {
+            return false;
+        }
+        output.data = bytes;
+        output.rva = section->VirtualAddress;
+        output.size = loaded ? section->Misc.VirtualSize : section->SizeOfRawData;
+        return output.size != 0;
+    }
+    return false;
+}
+
+std::vector<FunctionRange> EnumerateFunctions(const void* image, bool loaded) {
+    std::vector<FunctionRange> result;
+    SectionRange pdata{};
+    if (!GetSection(image, loaded, ".pdata", pdata)) {
+        return result;
+    }
+    const size_t count = pdata.size / sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+    const auto* entries = reinterpret_cast<const IMAGE_RUNTIME_FUNCTION_ENTRY*>(pdata.data);
+    for (size_t index = 0; index < count; ++index) {
+        if (entries[index].BeginAddress < entries[index].EndAddress &&
+            entries[index].BeginAddress != 0) {
+            result.push_back(FunctionRange{
+                entries[index].BeginAddress,
+                entries[index].EndAddress,
+            });
+        }
+    }
+    return result;
+}
+
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name) {
     for (const auto& entry : EnumerateImports(module)) {
         if (_wcsicmp(entry.module.c_str(), std::wstring(module_name).c_str()) == 0 &&

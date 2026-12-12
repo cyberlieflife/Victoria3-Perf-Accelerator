@@ -30,6 +30,17 @@ struct ImportName {
     std::string name;
 };
 
+struct SectionRange {
+    const std::uint8_t* data = nullptr;
+    std::uint32_t rva = 0;
+    std::uint32_t size = 0;
+};
+
+struct FunctionRange {
+    std::uint32_t begin_rva = 0;
+    std::uint32_t end_rva = 0;
+};
+
 bool InspectImage(const void* image, std::string_view path, ModuleInfo& output);
 
 bool InspectModule(HMODULE module, ModuleInfo& output);
@@ -39,6 +50,10 @@ bool InspectFile(const std::wstring& path, ModuleInfo& output, DWORD* error_code
 std::vector<ImportedFunction> EnumerateImports(HMODULE module);
 
 std::vector<ImportName> EnumerateImportNames(const void* image);
+
+bool GetSection(const void* image, bool loaded, std::string_view name, SectionRange& output);
+
+std::vector<FunctionRange> EnumerateFunctions(const void* image, bool loaded);
 
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name);
 

@@ -23,6 +23,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   and steers the game's main thread to the highest-efficiency CPU core.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
   identity without modifying the executable.
+- `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression functions against
+  validated `.pdata` function boundaries.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set.

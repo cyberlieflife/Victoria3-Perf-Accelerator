@@ -20,18 +20,28 @@ void Expect(bool condition, const char* message) {
 void TestPatternScanner() {
     const auto pattern = vic3::scan::Pattern::Parse("48 8B ?? 89 05 ?? ?? ?? ??");
     Expect(pattern.has_value(), "pattern parses wildcards");
-    std::uint8_t bytes[20]{};
+    std::uint8_t bytes[28]{};
     bytes[4] = 0x48;
     bytes[5] = 0x8B;
     bytes[6] = 0x12;
     bytes[7] = 0x89;
     bytes[8] = 0x05;
+    bytes[12] = 0x48;
+    bytes[13] = 0x8B;
+    bytes[14] = 0x34;
+    bytes[15] = 0x89;
+    bytes[16] = 0x05;
     const auto found = vic3::scan::FindFirst(
         reinterpret_cast<std::uintptr_t>(bytes),
         reinterpret_cast<std::uintptr_t>(bytes) + sizeof(bytes),
         *pattern);
     Expect(found.has_value() && *found == reinterpret_cast<std::uintptr_t>(bytes) + 4,
            "pattern returns the first match");
+    const auto matches = vic3::scan::FindAll(
+        reinterpret_cast<std::uintptr_t>(bytes),
+        reinterpret_cast<std::uintptr_t>(bytes) + sizeof(bytes),
+        *pattern, 8);
+    Expect(matches.size() == 2, "pattern returns all requested matches");
 
     const auto missing = vic3::scan::Pattern::Parse("DE AD BE EF");
     Expect(missing.has_value(), "literal pattern parses");

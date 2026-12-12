@@ -48,16 +48,29 @@ bool Pattern::Matches(const std::uint8_t* data) const {
 }
 
 std::optional<std::uintptr_t> FindFirst(std::uintptr_t begin, std::uintptr_t end, const Pattern& pattern) {
-    if (pattern.Empty() || end <= begin || end - begin < pattern.Size()) {
+    const auto matches = FindAll(begin, end, pattern, 1);
+    if (matches.empty()) {
         return std::nullopt;
+    }
+    return matches.front();
+}
+
+std::vector<std::uintptr_t> FindAll(std::uintptr_t begin, std::uintptr_t end, const Pattern& pattern,
+                                    size_t max_matches) {
+    std::vector<std::uintptr_t> matches;
+    if (pattern.Empty() || end <= begin || end - begin < pattern.Size()) {
+        return matches;
     }
     const std::uintptr_t last = end - pattern.Size();
     for (std::uintptr_t address = begin; address <= last; ++address) {
         if (pattern.Matches(reinterpret_cast<const std::uint8_t*>(address))) {
-            return address;
+            matches.push_back(address);
+            if (matches.size() >= max_matches) {
+                break;
+            }
         }
     }
-    return std::nullopt;
+    return matches;
 }
 
 }  // namespace vic3::scan

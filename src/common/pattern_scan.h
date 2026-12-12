@@ -25,4 +25,7 @@ private:
 
 std::optional<std::uintptr_t> FindFirst(std::uintptr_t begin, std::uintptr_t end, const Pattern& pattern);
 
+std::vector<std::uintptr_t> FindAll(std::uintptr_t begin, std::uintptr_t end, const Pattern& pattern,
+                                    size_t max_matches);
+
 }  // namespace vic3::scan

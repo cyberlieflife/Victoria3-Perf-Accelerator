@@ -35,7 +35,7 @@ cl %CXXFLAGS% /Fo"%OBJ%\\" /LD src\loader\version_proxy.cpp /Fe"%OUT%\version.dl
 if errorlevel 1 exit /b 1
 
 echo [build] probe
-cl %CXXFLAGS% /Fo"%OBJ%\\" src\probe\probe_main.cpp src\common\win32_utils.cpp src\common\pe_image.cpp /Fe"%OUT%\vic3_probe.exe" /link version.lib
+cl %CXXFLAGS% /Fo"%OBJ%\\" src\probe\probe_main.cpp src\common\win32_utils.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\vic3\zlib_resolver.cpp /Fe"%OUT%\vic3_probe.exe" /link version.lib
 if errorlevel 1 exit /b 1
 
 echo [build] tests
@@ -51,7 +51,7 @@ echo [test] offline unit tests
 if errorlevel 1 exit /b 1
 
 echo [test] local Victoria 3 executable probe
-"%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3"
+"%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib
 if errorlevel 1 exit /b 1
 
 echo [test] proxy host injection path
