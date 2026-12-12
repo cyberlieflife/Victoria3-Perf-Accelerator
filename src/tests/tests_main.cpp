@@ -2,6 +2,7 @@
 #include "common/pattern_scan.h"
 #include "common/function_hook.h"
 #include "tests/zlib_legacy.h"
+#include "vic3/zlib_observe.h"
 
 #include "zlib-ng.h"
 
@@ -11,6 +12,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <iterator>
+#include <string>
 #include <vector>
 
 namespace {
@@ -92,6 +94,23 @@ void TestFunctionHook() {
     Expect(g_test_hook_original(5) == 6, "function hook trampoline calls the original");
     manager.Uninstall();
     Expect(call_target(5) == 6, "function hook restores the original");
+}
+
+void TestVictoriaZlibBridge() {
+    const wchar_t* executable =
+        L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
+    HMODULE image = LoadLibraryExW(executable, nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (image == nullptr) {
+        std::puts("Victoria 3 executable is unavailable; bridge host test skipped");
+        return;
+    }
+
+    const auto status =
+        vic3::zlib::StartBridge(image, vic3::zlib::Mode::observe, 1);
+    Expect(status.resolved, "Victoria 3 zlib bridge resolves its targets");
+    Expect(status.installed, "Victoria 3 zlib bridge installs function detours");
+    vic3::zlib::StopBridge();
+    FreeLibrary(image);
 }
 
 bool CompressWithZlibNg(const std::vector<std::uint8_t>& input, int level,
@@ -212,6 +231,7 @@ int wmain() {
     TestPatternScanner();
     TestPeInspection();
     TestFunctionHook();
+    TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);

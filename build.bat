@@ -60,7 +60,7 @@ if errorlevel 1 exit /b 1
 echo [build] tests
 cl /nologo /O2 /W0 /MT /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /I "%LEGACY_ZLIB_DIR%" /c /Fo"%OBJ%\zlib-legacy\\" %LEGACY_ZLIB_SOURCES%
 if errorlevel 1 exit /b 1
-cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /I "%LEGACY_ZLIB_DIR%" /Fo"%OBJ%\\" src\tests\tests_main.cpp src\tests\zlib_legacy.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\function_hook.cpp %MINHOOK_OBJ% %ZLIB_OBJ% %LEGACY_ZLIB_OBJ% /Fe"%OUT%\vic3_perf_tests.exe"
+cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /I "%LEGACY_ZLIB_DIR%" /Fo"%OBJ%\\" src\tests\tests_main.cpp src\tests\zlib_legacy.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\function_hook.cpp %MINHOOK_OBJ% %ZLIB_OBJ% %LEGACY_ZLIB_OBJ% /Fe"%OUT%\vic3_perf_tests.exe" /link /NOIMPLIB /NOEXP
 if errorlevel 1 exit /b 1
 cl %CXXFLAGS% /Fo"%OBJ%\\" src\tests\proxy_host.cpp src\common\win32_utils.cpp /Fe"%OUT%\victoria3.exe" /link version.lib
 if errorlevel 1 exit /b 1
