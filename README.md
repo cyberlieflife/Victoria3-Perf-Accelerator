@@ -147,10 +147,10 @@ to report `READY`.
 
 ## Performance Scope
 
-Version 0.1.1 improves task-thread placement, startup file access, and short
-critical-section contention. The repository does not publish a simulation-speed
-multiplier without a controlled OFF/ON run on the same save, game speed, and
-hardware.
+Version 0.1.2 improves task-thread placement, startup file access, TickTask
+diagnostics, and short critical-section contention. The repository does not
+publish a simulation-speed multiplier without a controlled OFF/ON run on the
+same save, game speed, and hardware.
 
 ## Roadmap
 
