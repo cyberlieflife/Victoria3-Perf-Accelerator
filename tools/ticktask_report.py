@@ -17,6 +17,39 @@ def percent(part: int, whole: int) -> float:
     return 100.0 * part / whole if whole else 0.0
 
 
+def load_frames(path: Path) -> dict[str, dict[str, tuple[int, int]]]:
+    frames: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        required = {"frame", "task", "milliseconds", "longest_lock"}
+        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+            raise ValueError(f"missing CSV columns: {sorted(required)}")
+        for row in reader:
+            frames[row["frame"]][row["task"]] = (
+                int(row["milliseconds"]),
+                int(row["longest_lock"]),
+            )
+    return frames
+
+
+def overlapping_pairs(
+    frames: dict[str, dict[str, tuple[int, int]]], minimum_ms: int
+) -> list[tuple[int, int, str, str]]:
+    pairs: dict[tuple[str, str], list[int]] = defaultdict(lambda: [0, 0])
+    for tasks in frames.values():
+        active = sorted(task for task, (milliseconds, _) in tasks.items()
+                        if milliseconds >= minimum_ms)
+        for left_index, left in enumerate(active):
+            for right in active[left_index + 1:]:
+                pair = pairs[(left, right)]
+                pair[0] += 1
+                pair[1] += tasks[left][0] + tasks[right][0]
+    return [
+        (frames_count, milliseconds, left, right)
+        for (left, right), (frames_count, milliseconds) in pairs.items()
+    ]
+
+
 def summarize(path: Path, top: int) -> int:
     samples: dict[str, list[int]] = defaultdict(list)
     locks: dict[str, int] = defaultdict(int)
@@ -83,7 +116,22 @@ def summarize(path: Path, top: int) -> int:
     return 0
 
 
-def check_budget(path: Path, max_lock_share: float, max_task_share: float) -> int:
+def conflict_pairs(path: Path, top: int, minimum_ms: int) -> int:
+    frames = load_frames(path)
+    ranked = sorted(overlapping_pairs(frames, minimum_ms), reverse=True)
+    print("left\tright\tframes\ttotal_ms")
+    for frames_count, milliseconds, left, right in ranked[:top]:
+        print(f"{left}\t{right}\t{frames_count}\t{milliseconds}")
+    return 0
+
+
+def check_budget(
+    path: Path,
+    max_lock_share: float,
+    max_task_share: float,
+    max_pair_frames: int,
+    minimum_ms: int,
+) -> int:
     samples: dict[str, list[int]] = defaultdict(list)
     total_ms = 0
     total_lock = 0
@@ -101,11 +149,21 @@ def check_budget(path: Path, max_lock_share: float, max_task_share: float) -> in
         default=(0, "", []),
     )
     task_share = percent(task_total, total_ms)
+    top_pair_frames, top_pair_ms, left, right = max(
+        overlapping_pairs(load_frames(path), minimum_ms),
+        default=(0, 0, "", ""),
+    )
     print(
         f"budget lock_share={lock_share:.1f}% max={max_lock_share:.1f}% "
-        f"top_task={task} share={task_share:.1f}% max={max_task_share:.1f}%"
+        f"top_task={task} share={task_share:.1f}% max={max_task_share:.1f}% "
+        f"top_pair={left}+{right} frames={top_pair_frames}/{max_pair_frames} "
+        f"ms={top_pair_ms}"
     )
-    return 0 if lock_share <= max_lock_share and task_share <= max_task_share else 1
+    return 0 if (
+        lock_share <= max_lock_share
+        and task_share <= max_task_share
+        and top_pair_frames <= max_pair_frames
+    ) else 1
 
 
 def hotspots(path: Path, top: int) -> int:
@@ -142,12 +200,23 @@ def main() -> int:
     parser.add_argument("csv", type=Path)
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--conflicts", action="store_true")
     parser.add_argument("--hotspots", action="store_true")
     parser.add_argument("--max-lock-share", type=float, default=95.0)
     parser.add_argument("--max-task-share", type=float, default=20.0)
+    parser.add_argument("--max-pair-frames", type=int, default=400)
+    parser.add_argument("--minimum-ms", type=int, default=1)
     args = parser.parse_args()
     if args.check:
-        return check_budget(args.csv, args.max_lock_share, args.max_task_share)
+        return check_budget(
+            args.csv,
+            args.max_lock_share,
+            args.max_task_share,
+            max(0, args.max_pair_frames),
+            max(0, args.minimum_ms),
+        )
+    if args.conflicts:
+        return conflict_pairs(args.csv, max(1, args.top), max(0, args.minimum_ms))
     if args.hotspots:
         return hotspots(args.csv, max(1, args.top))
     return summarize(args.csv, max(1, args.top))

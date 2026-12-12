@@ -98,6 +98,12 @@ D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
 ```
 
+需要查看同帧执行的 TickTask 冲突对时加 `--conflicts`：
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --conflicts
+```
+
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
 文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
 绑定统计和 `READY` 日志：

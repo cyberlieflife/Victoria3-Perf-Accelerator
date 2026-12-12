@@ -117,6 +117,12 @@ For lock-weighted candidates and their frame cadence, use `--hotspots`:
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
 ```
 
+For same-frame TickTask conflict pairs, use `--conflicts`:
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --conflicts
+```
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat
