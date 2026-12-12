@@ -142,6 +142,12 @@ void TestTaskClassification() {
     Expect(vic3::scheduler::ClassifyWorker(L"Task_Render") ==
                vic3::scheduler::WorkerKind::none,
            "render workers stay outside task steering");
+    Expect(vic3::scheduler::ClassifyWorker(L"Worker_Priority_Queue") ==
+               vic3::scheduler::WorkerKind::low_priority,
+           "priority marker is recognized without a prefix allocation");
+    Expect(vic3::scheduler::ClassifyWorker(L"Worker_NoMatch") ==
+               vic3::scheduler::WorkerKind::none,
+           "unrelated worker names remain ignored");
 }
 
 __declspec(noinline) int TestHookTarget(int value) {

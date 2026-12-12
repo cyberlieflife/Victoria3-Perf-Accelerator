@@ -39,14 +39,23 @@ WorkerKind ClassifyWorkerImpl(PCWSTR description) {
         return WorkerKind::none;
     }
     if (std::wcsncmp(description, L"Task_P_BN", 9) == 0 ||
-        std::wcsncmp(description, L"Task_BN", 7) == 0 ||
-        std::wcsstr(description, L"_Priority_") != nullptr) {
+        std::wcsncmp(description, L"Task_BN", 7) == 0) {
         return WorkerKind::low_priority;
     }
-    if (std::wcsncmp(description, L"Task_N", 6) == 0 ||
-        std::wcsncmp(description, L"Task_P_N", 8) == 0 ||
-        std::wcsstr(description, L"_P_") != nullptr) {
+    if (std::wcsncmp(description, L"Task_P_N", 8) == 0 ||
+        std::wcsncmp(description, L"Task_N", 6) == 0) {
         return WorkerKind::normal;
+    }
+    for (const wchar_t* cursor = description; *cursor != L'\0'; ++cursor) {
+        if (*cursor != L'_') {
+            continue;
+        }
+        if (std::wcsncmp(cursor, L"_Priority_", 10) == 0) {
+            return WorkerKind::low_priority;
+        }
+        if (std::wcsncmp(cursor, L"_P_", 3) == 0) {
+            return WorkerKind::normal;
+        }
     }
     return WorkerKind::none;
 }
