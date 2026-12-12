@@ -44,6 +44,7 @@ Topology Inspect() {
             const PROCESSOR_RELATIONSHIP& core = relation->Processor;
             topology.max_efficiency_class =
                 std::max(topology.max_efficiency_class, core.EfficiencyClass);
+            Core inspected{0, core.EfficiencyClass, CoreKind::unknown, {}};
             for (WORD group = 0; group < core.GroupCount; ++group) {
                 const KAFFINITY mask = core.GroupMask[group].Mask;
                 for (std::uint32_t bit = 0; bit < 64; ++bit) {
@@ -52,10 +53,14 @@ Topology Inspect() {
                     }
                     const std::uint32_t processor =
                         (static_cast<std::uint32_t>(core.GroupMask[group].Group) << 6) | bit;
-                    topology.cores.push_back(
-                        Core{processor, core.EfficiencyClass, CoreKind::unknown});
-                    break;
+                    if (inspected.processor == 0) {
+                        inspected.processor = processor;
+                    }
+                    inspected.logical_processors.push_back(processor);
                 }
+            }
+            if (!inspected.logical_processors.empty()) {
+                topology.cores.push_back(std::move(inspected));
             }
         }
         if (relation->Size == 0) {
@@ -77,9 +82,13 @@ void ClassifyCores(Topology& topology) {
             ? CoreKind::performance
             : CoreKind::efficiency;
         if (core.kind == CoreKind::performance) {
-            topology.performance_processors.push_back(core.processor);
+            topology.performance_processors.insert(
+                topology.performance_processors.end(),
+                core.logical_processors.begin(), core.logical_processors.end());
         } else {
-            topology.efficiency_processors.push_back(core.processor);
+            topology.efficiency_processors.insert(
+                topology.efficiency_processors.end(),
+                core.logical_processors.begin(), core.logical_processors.end());
         }
     }
 }

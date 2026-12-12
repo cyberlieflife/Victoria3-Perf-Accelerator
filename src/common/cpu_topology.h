@@ -17,6 +17,7 @@ struct Core {
     std::uint32_t processor = 0;
     std::uint8_t efficiency_class = 0;
     CoreKind kind = CoreKind::unknown;
+    std::vector<std::uint32_t> logical_processors;
 };
 
 struct Topology {

@@ -89,10 +89,10 @@ void ConfigureMainThread(const Config& config, DWORD main_thread_id, Status& sta
 }  // namespace
 
 uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology) {
-    const uint32_t performance = static_cast<uint32_t>(
-        topology.performance_processors.size());
-    const uint32_t efficiency = static_cast<uint32_t>(
-        topology.efficiency_processors.size());
+    const uint32_t performance =
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
+    const uint32_t efficiency =
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
     if (performance != 0) {
         return performance + efficiency / 2;
     }
@@ -104,9 +104,9 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
     SelectIdealProcessor(g_status.ideal_processor, g_status.main_core_efficiency,
                          g_status.topology_summary);
     g_status.performance_cores = static_cast<uint32_t>(
-        g_topology.performance_processors.size());
+        vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::performance));
     g_status.efficiency_cores = static_cast<uint32_t>(
-        g_topology.efficiency_processors.size());
+        vic3::cpu::ProcessorCount(g_topology, vic3::cpu::CoreKind::efficiency));
     g_status.worker_thread_limit = DefaultWorkerLimit(config);
     g_status.worker_thread_limit_derived = g_status.worker_thread_limit;
     g_status.normal_task_thread_limit =
@@ -116,7 +116,7 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
     g_status.low_priority_task_thread_limit =
         config.low_priority_task_thread_limit != 0
             ? config.low_priority_task_thread_limit
-            : static_cast<uint32_t>(g_topology.efficiency_processors.size());
+            : g_status.efficiency_cores;
     if (config.enable_timer_resolution) {
         g_timer_period_active = timeBeginPeriod(1) == TIMERR_NOERROR;
         g_status.timer_resolution_set = g_timer_period_active;

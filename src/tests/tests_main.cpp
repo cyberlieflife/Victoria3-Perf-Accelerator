@@ -78,9 +78,9 @@ void TestPeInspection() {
 
 void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
     const uint32_t performance =
-        static_cast<uint32_t>(topology.performance_processors.size());
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
     const uint32_t efficiency =
-        static_cast<uint32_t>(topology.efficiency_processors.size());
+        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
     Expect(vic3::process::DefaultTopologyWorkerLimit(topology) ==
                performance + efficiency / 2,
            "default worker budget favors performance cores");
@@ -88,9 +88,9 @@ void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
 
 void TestTopologyClassification(vic3::cpu::Topology topology) {
     topology.cores = {
-        {0, 0, vic3::cpu::CoreKind::unknown},
-        {1, 1, vic3::cpu::CoreKind::unknown},
-        {2, 1, vic3::cpu::CoreKind::unknown},
+        {0, 0, vic3::cpu::CoreKind::unknown, {0, 1}},
+        {2, 1, vic3::cpu::CoreKind::unknown, {2, 3}},
+        {4, 1, vic3::cpu::CoreKind::unknown, {4, 5}},
     };
     topology.max_efficiency_class = 1;
     topology.performance_processors.clear();
@@ -100,15 +100,19 @@ void TestTopologyClassification(vic3::cpu::Topology topology) {
            "lower efficiency classes are efficiency cores");
     Expect(vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance) == 2,
            "highest efficiency class is the performance tier");
+    Expect(topology.performance_processors.size() == 4,
+           "performance topology retains all logical processors");
 }
 
 void TestCpuTopology() {
     const auto topology = vic3::cpu::Inspect();
     Expect(!topology.empty(), "CPU topology is available");
-    Expect(topology.performance_processors.size() == 4,
+    Expect(vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance) == 4,
            "hybrid topology identifies four performance cores");
-    Expect(topology.efficiency_processors.size() == 8,
+    Expect(vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency) == 8,
            "hybrid topology identifies eight efficiency cores");
+    Expect(topology.performance_processors.size() == 8,
+           "performance topology retains both SMT lanes");
     TestTopologyClassification(topology);
     TestTopologyPolicy(topology);
 }
@@ -116,8 +120,9 @@ void TestCpuTopology() {
 void TestSyntheticTopologyPolicy() {
     vic3::cpu::Topology topology{};
     topology.cores.resize(12);
-    topology.performance_processors.resize(4);
-    topology.efficiency_processors.resize(8);
+    topology.cores.assign(12, {});
+    for (int i = 0; i < 4; ++i) topology.cores[i].kind = vic3::cpu::CoreKind::performance;
+    for (int i = 4; i < 12; ++i) topology.cores[i].kind = vic3::cpu::CoreKind::efficiency;
     TestTopologyPolicy(topology);
 }
 
