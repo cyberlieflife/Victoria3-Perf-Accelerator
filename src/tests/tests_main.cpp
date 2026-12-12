@@ -1,5 +1,6 @@
 #include "common/pe_image.h"
 #include "common/pattern_scan.h"
+#include "common/function_hook.h"
 
 #include <windows.h>
 
@@ -9,6 +10,7 @@
 namespace {
 
 int g_failures = 0;
+int (*g_test_hook_original)(int) = nullptr;
 
 void Expect(bool condition, const char* message) {
     if (!condition) {
@@ -62,11 +64,36 @@ void TestPeInspection() {
     Expect(image.image_size != 0, "image size is present");
 }
 
+__declspec(noinline) int TestHookTarget(int value) {
+    return value + 1;
+}
+
+int TestHookDetour(int value) {
+    return g_test_hook_original(value) + 10;
+}
+
+void TestFunctionHook() {
+    volatile auto call_target = &TestHookTarget;
+    Expect(call_target(5) == 6, "function hook target returns its baseline");
+    vic3::hook::FunctionHookManager manager;
+    Expect(manager.Initialize(), "function hook manager initializes");
+    Expect(manager.Create(reinterpret_cast<void*>(&TestHookTarget),
+                          reinterpret_cast<void*>(&TestHookDetour),
+                          reinterpret_cast<void**>(&g_test_hook_original)),
+           "function hook creates a trampoline");
+    Expect(manager.Enable(), "function hook enables detour");
+    Expect(call_target(5) == 16, "function hook redirects calls");
+    Expect(g_test_hook_original(5) == 6, "function hook trampoline calls the original");
+    manager.Uninstall();
+    Expect(call_target(5) == 6, "function hook restores the original");
+}
+
 }  // namespace
 
 int wmain() {
     TestPatternScanner();
     TestPeInspection();
+    TestFunctionHook();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);
         return 1;

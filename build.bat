@@ -24,10 +24,17 @@ if not exist "%OBJ%" mkdir "%OBJ%"
 if not exist "%OUT%\plugins" mkdir "%OUT%\plugins"
 
 set "COMMON=src\common\win32_utils.cpp src\common\logger.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\iat_hook.cpp"
+set "MINHOOK=third_party\minhook\src\buffer.c third_party\minhook\src\hook.c third_party\minhook\src\trampoline.c third_party\minhook\src\hde\hde64.c"
+set "MINHOOK_OBJ=%OBJ%\buffer.obj %OBJ%\hook.obj %OBJ%\trampoline.obj %OBJ%\hde64.obj"
 set "CXXFLAGS=/nologo /std:c++20 /EHsc /O2 /W4 /MT /DUNICODE /D_UNICODE /D_WIN32_WINNT=0x0A00 /D_WIN32_LEAN_AND_MEAN /I src"
+set "HOOKFLAGS=/I third_party\minhook\include /I third_party\minhook\src"
+
+echo [build] minhook
+cl /nologo /O2 /W0 /MT /D_WIN32_WINNT=0x0A00 /D_WIN32_LEAN_AND_MEAN %HOOKFLAGS% /c /Fo"%OBJ%\\" %MINHOOK%
+if errorlevel 1 exit /b 1
 
 echo [build] victoria3 module
-cl %CXXFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\startup_vfs.cpp src\plugin\telemetry.cpp %COMMON% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib
+cl %CXXFLAGS% %HOOKFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\startup_vfs.cpp src\plugin\telemetry.cpp src\common\function_hook.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp %COMMON% %MINHOOK_OBJ% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib
 if errorlevel 1 exit /b 1
 
 echo [build] version proxy
@@ -39,7 +46,7 @@ cl %CXXFLAGS% /Fo"%OBJ%\\" src\probe\probe_main.cpp src\common\win32_utils.cpp s
 if errorlevel 1 exit /b 1
 
 echo [build] tests
-cl %CXXFLAGS% /Fo"%OBJ%\\" src\tests\tests_main.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp /Fe"%OUT%\vic3_perf_tests.exe"
+cl %CXXFLAGS% %HOOKFLAGS% /Fo"%OBJ%\\" src\tests\tests_main.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\function_hook.cpp %MINHOOK_OBJ% /Fe"%OUT%\vic3_perf_tests.exe"
 if errorlevel 1 exit /b 1
 cl %CXXFLAGS% /Fo"%OBJ%\\" src\tests\proxy_host.cpp src\common\win32_utils.cpp /Fe"%OUT%\victoria3.exe" /link version.lib
 if errorlevel 1 exit /b 1

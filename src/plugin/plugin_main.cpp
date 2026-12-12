@@ -3,6 +3,7 @@
 #include "common/win32_utils.h"
 #include "plugin/process_tune.h"
 #include "plugin/startup_vfs.h"
+#include "vic3/zlib_observe.h"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -190,6 +191,14 @@ void InitializePlugin() {
         vic3::logging::WriteFormat("INFO", "vfs root=%ls", root.c_str());
     }
 
+    const bool observe_compression =
+        ProfileBool(ini_path, L"compression", L"observe", false);
+    const auto compression_status =
+        vic3::zlib::StartObserve(GetModuleHandleW(nullptr), observe_compression);
+    vic3::logging::WriteFormat(
+        "INFO", "compression observe=%u resolved=%u installed=%u",
+        observe_compression, compression_status.resolved, compression_status.installed);
+
     g_ready = true;
     vic3::logging::Write("READY", "Victoria 3 Perf Accelerator active");
 }
@@ -199,6 +208,7 @@ void ShutdownPlugin() {
         vic3::logging::Shutdown();
         return;
     }
+    vic3::zlib::StopObserve();
     vic3::vfs::Shutdown();
     vic3::process::Shutdown();
     vic3::logging::Write("INFO", "Victoria 3 Perf Accelerator stopped");

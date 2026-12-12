@@ -25,6 +25,8 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
   identity without modifying the executable.
 - `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression functions against
   validated `.pdata` function boundaries.
+- An optional observe-only deflate bridge records compression calls through x64
+  function detours without changing compressed output. It is disabled by default.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set.
@@ -69,7 +71,8 @@ Restore the backed-up `version.dll` when the installation replaced a third-party
 
 `plugins\vic3_perf_accel.ini` controls every feature. Set `enabled = 0` for a complete
 runtime bypass. File metadata caching and sequential read hints end automatically after
-the startup window.
+the startup window. Compression observation is controlled by
+`[compression] observe` and is disabled unless explicitly enabled.
 
 ## Verification
 
