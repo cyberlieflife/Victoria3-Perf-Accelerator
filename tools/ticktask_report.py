@@ -25,6 +25,7 @@ def summarize(path: Path, top: int) -> int:
     total_lock = 0
     frame_ms: dict[str, int] = defaultdict(int)
     frame_lock: dict[str, int] = defaultdict(int)
+    frame_tasks: dict[str, dict[str, tuple[int, int]]] = defaultdict(dict)
 
     with path.open("r", encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
@@ -41,6 +42,7 @@ def summarize(path: Path, top: int) -> int:
             frames.add(frame)
             frame_ms[frame] += milliseconds
             frame_lock[frame] += lock_ms
+            frame_tasks[frame][task] = (milliseconds, lock_ms)
             total_ms += milliseconds
             total_lock += lock_ms
 
@@ -69,6 +71,15 @@ def summarize(path: Path, top: int) -> int:
     print("frame\tms\tlock_ms")
     for milliseconds, frame, lock_ms in slowest:
         print(f"{frame}\t{milliseconds}\t{lock_ms}")
+
+    hotspots: dict[str, int] = defaultdict(int)
+    for _, frame, _ in slowest:
+        for task, (milliseconds, _) in frame_tasks[frame].items():
+            hotspots[task] += milliseconds
+    print("slowest_frame_hotspots\ttotal_ms")
+    for task, milliseconds in sorted(hotspots.items(), key=lambda item: item[1], reverse=True):
+        if milliseconds:
+            print(f"{task}\t{milliseconds}")
     return 0
 
 
