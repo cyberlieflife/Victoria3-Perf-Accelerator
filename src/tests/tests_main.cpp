@@ -78,16 +78,16 @@ void TestPeInspection() {
 }
 
 void TestTopologyPolicy(const vic3::cpu::Topology& topology) {
-    const uint32_t performance =
-        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
-    const uint32_t efficiency =
-        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
+    const uint32_t performance_lanes =
+        static_cast<uint32_t>(topology.performance_processors.size());
+    const uint32_t efficiency_lanes =
+        static_cast<uint32_t>(topology.efficiency_processors.size());
     Expect(vic3::process::DefaultTopologyWorkerLimit(topology) ==
-               performance + efficiency / 2,
-           "default worker budget favors performance cores");
+               performance_lanes + efficiency_lanes,
+           "default worker budget covers all logical task lanes");
     Expect(vic3::process::MainThreadReservedWorkerLimit(topology) ==
-               (performance > 1 ? performance - 1 + efficiency / 2
-                                : performance + efficiency / 2),
+               (performance_lanes > 1 ? performance_lanes - 1 + efficiency_lanes
+                                      : performance_lanes + efficiency_lanes),
            "main-thread budget reserves one performance slot");
 }
 
@@ -107,6 +107,10 @@ void TestCompactTaskPlacement() {
            "default placement rotates across physical cores");
     Expect(vic3::process::SelectNormalTaskProcessor(topology, 2, false) == 3,
            "default placement uses SMT siblings after physical cores");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 3, false) == 4,
+           "normal workers overflow to idle efficiency lanes");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 4, false) == 5,
+           "efficiency overflow rotates across available lanes");
     vic3::cpu::Topology one_lane{};
     one_lane.cores = {
         {0, 1, vic3::cpu::CoreKind::performance, {0}},
@@ -168,8 +172,17 @@ void TestSyntheticTopologyPolicy() {
     vic3::cpu::Topology topology{};
     topology.cores.resize(12);
     topology.cores.assign(12, {});
-    for (int i = 0; i < 4; ++i) topology.cores[i].kind = vic3::cpu::CoreKind::performance;
-    for (int i = 4; i < 12; ++i) topology.cores[i].kind = vic3::cpu::CoreKind::efficiency;
+    for (int i = 0; i < 4; ++i) {
+        topology.cores[i].kind = vic3::cpu::CoreKind::performance;
+        topology.cores[i].logical_processors = {static_cast<uint32_t>(i * 2),
+                                                static_cast<uint32_t>(i * 2 + 1)};
+    }
+    for (int i = 4; i < 12; ++i) {
+        topology.cores[i].kind = vic3::cpu::CoreKind::efficiency;
+        topology.cores[i].logical_processors = {static_cast<uint32_t>(i)};
+    }
+    for (int i = 0; i < 8; ++i) topology.performance_processors.push_back(i);
+    for (int i = 4; i < 12; ++i) topology.efficiency_processors.push_back(i);
     TestTopologyPolicy(topology);
 }
 

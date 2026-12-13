@@ -86,25 +86,25 @@ void ConfigureMainThread(const Config& config, DWORD main_thread_id, Status& sta
 }  // namespace
 
 uint32_t DefaultTopologyWorkerLimit(const vic3::cpu::Topology& topology) {
-    const uint32_t performance =
-        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
-    const uint32_t efficiency =
-        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
-    if (performance != 0) {
-        return performance + efficiency / 2;
-    }
-    return std::max<uint32_t>(1, static_cast<uint32_t>(topology.cores.size()));
+    // Every engine task gets a stable placement budget, while SMT siblings
+    // remain available when physical lanes are exhausted.
+    return std::max<uint32_t>(
+        1, static_cast<uint32_t>(topology.performance_processors.size() +
+                                 topology.efficiency_processors.size()));
 }
 
 uint32_t MainThreadReservedWorkerLimit(const vic3::cpu::Topology& topology) {
-    const uint32_t performance =
+    // The first P-core lane stays reserved for the simulation main thread.
+    const uint32_t performance_cores =
         vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::performance);
-    const uint32_t efficiency =
-        vic3::cpu::ProcessorCount(topology, vic3::cpu::CoreKind::efficiency);
-    // Keep the first performance lane available to the simulation main thread.
-    return performance > 1
-        ? performance - 1 + efficiency / 2
-        : DefaultTopologyWorkerLimit(topology);
+    const uint32_t performance_lanes =
+        static_cast<uint32_t>(topology.performance_processors.size());
+    const uint32_t efficiency_lanes =
+        static_cast<uint32_t>(topology.efficiency_processors.size());
+    if (performance_cores == 0 || performance_lanes == 0) {
+        return DefaultTopologyWorkerLimit(topology);
+    }
+    return std::max<uint32_t>(1, performance_lanes - 1 + efficiency_lanes);
 }
 
 uint32_t SelectNormalTaskProcessor(const vic3::cpu::Topology& performance_topology,
@@ -125,8 +125,17 @@ uint32_t SelectNormalTaskProcessor(const vic3::cpu::Topology& performance_topolo
         const auto& core = *performance_cores[group % performance_cores.size()];
         return core.logical_processors.front();
     }
-    if (lanes.size() > 1) {
-        return lanes[1 + group % (lanes.size() - 1)];
+    const size_t performance_task_lanes = lanes.size() > 1 ? lanes.size() - 1 : 0;
+    if (group < performance_task_lanes) {
+        return lanes[1 + group];
+    }
+    // Normal workers that exceed the reserved P-core lanes use idle E-core
+    // lanes before sharing a P-core sibling.
+    const auto efficiency_lanes = vic3::cpu::SpreadLogicalProcessors(
+        performance_topology, vic3::cpu::CoreKind::efficiency);
+    if (!efficiency_lanes.empty()) {
+        return efficiency_lanes[(group - performance_task_lanes) %
+                                efficiency_lanes.size()];
     }
     return performance_cores.empty()
         ? 0
