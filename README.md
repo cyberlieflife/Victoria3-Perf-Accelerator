@@ -148,8 +148,10 @@ to report `READY`.
 
 ## Performance Scope
 
-Version 0.1.2 improves task-thread placement, startup file access, TickTask
-diagnostics, and short critical-section contention. The repository does not
+Version 0.1.3 adds Victoria 3 1.15.3 simulation-task validation, aligned
+TickTask comparisons, clearer hotspot ranking, faster read-only directory
+enumeration, an optional Ethiopian AI region-trigger trial, and hybrid-core
+task placement that covers every P/E logical lane. The repository does not
 publish a simulation-speed multiplier without a controlled OFF/ON run on the
 same save, game speed, and hardware.
 
