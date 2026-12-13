@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <shared_mutex>
 #include <string>
@@ -79,6 +80,8 @@ std::unordered_map<std::wstring, AttributeEntry> g_attribute_cache;
 std::unordered_map<std::wstring, DirectoryMissEntry> g_directory_miss_entries;
 std::unordered_map<std::wstring, DirectoryCacheEntry> g_directory_listings;
 std::unordered_map<HANDLE, std::shared_ptr<DirectoryHandle>> g_directory_handles;
+// Outstanding enumerations can outlive the startup window.
+std::atomic<bool> g_has_directory_handles{false};
 std::vector<std::wstring> g_roots;
 size_t g_cached_directory_entry_count = 0;
 uint64_t g_active_until = 0;
@@ -218,6 +221,7 @@ uintptr_t ToHandleValue(const std::shared_ptr<DirectoryHandle>& handle) {
 }
 
 std::shared_ptr<DirectoryHandle> AcquireDirectoryHandle(HANDLE handle) {
+    if (!g_has_directory_handles.load(std::memory_order_acquire)) return nullptr;
     std::lock_guard lock(g_handle_lock);
     const auto iterator = g_directory_handles.find(handle);
     return iterator == g_directory_handles.end() ? nullptr : iterator->second;
@@ -227,9 +231,13 @@ void RegisterDirectoryHandle(std::shared_ptr<DirectoryHandle> handle) {
     std::lock_guard lock(g_handle_lock);
     g_directory_handles.emplace(
         reinterpret_cast<HANDLE>(ToHandleValue(handle)), std::move(handle));
+    if (g_directory_handles.size() == 1) {
+        g_has_directory_handles.store(true, std::memory_order_release);
+    }
 }
 
 std::shared_ptr<DirectoryHandle> RemoveDirectoryHandle(HANDLE handle) {
+    if (!g_has_directory_handles.load(std::memory_order_acquire)) return nullptr;
     std::lock_guard lock(g_handle_lock);
     const auto iterator = g_directory_handles.find(handle);
     if (iterator == g_directory_handles.end()) {
@@ -237,6 +245,9 @@ std::shared_ptr<DirectoryHandle> RemoveDirectoryHandle(HANDLE handle) {
     }
     auto result = std::move(iterator->second);
     g_directory_handles.erase(iterator);
+    if (g_directory_handles.empty()) {
+        g_has_directory_handles.store(false, std::memory_order_release);
+    }
     return result;
 }
 
@@ -570,6 +581,7 @@ void Shutdown() {
     {
         std::lock_guard lock(g_handle_lock);
         g_directory_handles.clear();
+        g_has_directory_handles.store(false, std::memory_order_release);
     }
     g_roots.clear();
     g_active_until = 0;
