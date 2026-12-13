@@ -75,7 +75,7 @@ hook::IatHookManager g_hooks;
 // Separate caches so a directory scan does not serialize metadata lookups.
 std::shared_mutex g_attribute_lock;
 std::shared_mutex g_directory_lock;
-std::mutex g_handle_lock;
+std::shared_mutex g_handle_lock;
 std::unordered_map<std::wstring, AttributeEntry> g_attribute_cache;
 std::unordered_map<std::wstring, DirectoryMissEntry> g_directory_miss_entries;
 std::unordered_map<std::wstring, DirectoryCacheEntry> g_directory_listings;
@@ -222,13 +222,13 @@ uintptr_t ToHandleValue(const std::shared_ptr<DirectoryHandle>& handle) {
 
 std::shared_ptr<DirectoryHandle> AcquireDirectoryHandle(HANDLE handle) {
     if (!g_has_directory_handles.load(std::memory_order_acquire)) return nullptr;
-    std::lock_guard lock(g_handle_lock);
+    std::shared_lock lock(g_handle_lock);
     const auto iterator = g_directory_handles.find(handle);
     return iterator == g_directory_handles.end() ? nullptr : iterator->second;
 }
 
 void RegisterDirectoryHandle(std::shared_ptr<DirectoryHandle> handle) {
-    std::lock_guard lock(g_handle_lock);
+    std::unique_lock lock(g_handle_lock);
     g_directory_handles.emplace(
         reinterpret_cast<HANDLE>(ToHandleValue(handle)), std::move(handle));
     if (g_directory_handles.size() == 1) {
@@ -238,7 +238,7 @@ void RegisterDirectoryHandle(std::shared_ptr<DirectoryHandle> handle) {
 
 std::shared_ptr<DirectoryHandle> RemoveDirectoryHandle(HANDLE handle) {
     if (!g_has_directory_handles.load(std::memory_order_acquire)) return nullptr;
-    std::lock_guard lock(g_handle_lock);
+    std::unique_lock lock(g_handle_lock);
     const auto iterator = g_directory_handles.find(handle);
     if (iterator == g_directory_handles.end()) {
         return nullptr;
