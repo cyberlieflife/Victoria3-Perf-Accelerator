@@ -83,20 +83,20 @@ dist\vic3_perf_tests.exe
 dist\vic3_probe.exe
 ```
 
-游戏导出 `ticktask_timings.csv` 后，可以不启动游戏，离线汇总真实模拟热点与锁等待：
+游戏导出 `ticktask_timings.csv` 后，可以离线汇总模拟任务耗时。`lock_ms` 汇总各条记录中最长的游戏状态持锁时间，不能据此推算等待时间：
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
 ```
 
-需要自动回归检查时加 `--check`；默认阈值为锁等待不超过 `95%`、单任务占比不超过 `20%`，
+需要自动回归检查时加 `--check`；默认阈值为上述持锁时间之和占累计任务耗时不超过 `95%`、单任务占比不超过 `20%`，
 超限会返回非零退出码：
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
-需要按锁等待加权排序并查看调用周期时加 `--hotspots`：
+需要按累计任务耗时排序并查看调用周期时加 `--hotspots`：
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots

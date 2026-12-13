@@ -237,11 +237,8 @@ def hotspots(path: Path, top: int) -> int:
             locks[task] += int(row["longest_lock"])
             calls[task] += int(row["calls"])
 
-    ranked = sorted(
-        totals,
-        key=lambda task: (locks[task] * 2 + totals[task], totals[task]),
-        reverse=True,
-    )
+    # The longest gamestate hold is part of task time, not extra waiting time.
+    ranked = sorted(totals, key=lambda task: (-totals[task], task))
     print("task\ttotal_ms\tlock_ms\tlock_share\tcalls\tcadence_frames")
     for task in ranked[:top]:
         cadence = len(frames) / calls[task] if calls[task] else 0.0

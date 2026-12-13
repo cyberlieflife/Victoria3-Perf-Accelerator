@@ -116,7 +116,8 @@ largest task exceeds the default budget (`95%` and `20%`):
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
 ```
 
-For lock-weighted candidates and their frame cadence, use `--hotspots`:
+Use `--hotspots` to rank tasks by cumulative execution time and show their frame cadence.
+`lock_ms` sums the longest gamestate hold in each record. It does not measure wait time.
 
 ```bat
 D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
