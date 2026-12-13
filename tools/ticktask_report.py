@@ -253,10 +253,36 @@ def hotspots(path: Path, top: int) -> int:
     return 0
 
 
+def simulation_sample(path: Path):
+    # Keep the frame identity so a missing weekly update cannot look like a speedup.
+    calls: dict[tuple[int, str], int] = defaultdict(int)
+    totals: dict[str, int] = defaultdict(int)
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            task = row["task"]
+            calls[int(row["frame"]), task] += int(row["calls"])
+            totals[task] += int(row["milliseconds"])
+    return calls, totals
+
+
+def compare_simulation(baseline: Path, candidate: Path) -> int:
+    before, old = simulation_sample(baseline)
+    after, new = simulation_sample(candidate)
+    if not before or before != after:
+        print("Incomparable samples: empty export or different per-frame task calls.")
+        return 1
+    print("task\tbaseline_ms\tcandidate_ms\tdelta_ms")
+    for task in sorted(old, key=old.get, reverse=True):
+        print(f"{task}\t{old[task]}\t{new[task]}\t{new[task] - old[task]:+d}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("csv", type=Path)
     parser.add_argument("--compare", type=Path)
+    parser.add_argument("--compare-simulation", type=Path,
+                        help="Compare task times only for matching frame IDs and call counts")
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--conflicts", action="store_true")
@@ -266,6 +292,8 @@ def main() -> int:
     parser.add_argument("--max-pair-frames", type=int, default=400)
     parser.add_argument("--minimum-ms", type=int, default=1)
     args = parser.parse_args()
+    if args.compare_simulation is not None:
+        return compare_simulation(args.csv, args.compare_simulation)
     if args.compare is not None:
         return compare_reports(args.csv, args.compare, max(0, args.minimum_ms))
     if args.check:
