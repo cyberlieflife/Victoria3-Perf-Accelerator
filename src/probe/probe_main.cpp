@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -56,8 +57,53 @@ std::string WideToAscii(const std::wstring& value) {
     return result;
 }
 
+bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLONG size) {
+    if (image.machine != IMAGE_FILE_MACHINE_AMD64 || image.timestamp != 0x6B0D428D ||
+        image.image_size != 0x612F000 || image.checksum != 0x05FCB40A || size != 100431480) {
+        std::puts("simulation: unsupported build");
+        return false;
+    }
+    struct Task {
+        const char* name;
+        unsigned table;
+        unsigned slot;
+        unsigned entry;
+    };
+    // Slot 6 is a shared dispatcher for tasks that implement slot 7.
+    constexpr Task tasks[] = {
+        {"RecalculateModifierNodes", 0x475AA00, 7, 0x147E6E0},
+        {"UpdatePopGrowth", 0x4712310, 7, 0xE8B1F0},
+        {"UpdateEmployment", 0x4709C68, 6, 0xDDE8E0},
+        {"ProcessEconomicMigration", 0x4792508, 6, 0x1590A00},
+        {"UpdateWorldMarket", 0x4724978, 7, 0x1050EC0},
+        {"PrepareNavyAIData", 0x479C858, 6, 0x16B0220},
+        {"UpdateAI", 0x4797BB8, 6, 0x165C4C0},
+    };
+    const auto* bytes = static_cast<const unsigned char*>(mapped);
+    constexpr unsigned long long base = 0x140000000ULL;
+    const auto read = [bytes](unsigned offset, auto& value) {
+        std::memcpy(&value, bytes + offset, sizeof(value));
+    };
+    for (const auto& task : tasks) {
+        // Follow the MSVC complete object locator in the pinned file layout.
+        const unsigned table = task.table - 0x1800;
+        unsigned long long locator = 0, entry = 0;
+        read(table - 8, locator);
+        read(table + task.slot * 8, entry);
+        if (locator < base + 0x456F000 || locator > base + 0x540E000 ||
+            entry != base + task.entry) return false;
+        unsigned type = 0;
+        read(static_cast<unsigned>(locator - base) - 0x1800 + 12, type);
+        const std::string prefix = std::string(".?AVCTickTask_") + task.name + "@";
+        if (type < 0x540F000 || type > 0x5BDF000 ||
+            std::memcmp(bytes + type - 0x2400 + 16, prefix.data(), prefix.size())) return false;
+        std::printf("%s candidate_rva=0x%X\n", task.name, task.entry);
+    }
+    return true;
+}
+
 void PrintUsage() {
-    std::puts("usage: vic3_probe [--exe path] [--game-root path]");
+    std::puts("usage: vic3_probe [--exe path] [--game-root path] [--zlib] [--simulation]");
 }
 
 }  // namespace
@@ -66,11 +112,14 @@ int wmain(int argc, wchar_t** argv) {
     std::wstring exe_path = L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
     std::wstring game_root = L"D:\\Steam\\steamapps\\common\\Victoria 3";
     bool resolve_zlib = false;
+    bool simulation = false;
     for (int index = 1; index < argc; ++index) {
         if (std::wstring(argv[index]) == L"--exe" && index + 1 < argc) {
             exe_path = argv[++index];
         } else if (std::wstring(argv[index]) == L"--game-root" && index + 1 < argc) {
             game_root = argv[++index];
+        } else if (std::wstring(argv[index]) == L"--simulation") {
+            simulation = true;
         } else if (std::wstring(argv[index]) == L"--zlib") {
             resolve_zlib = true;
         } else {
@@ -131,6 +180,10 @@ int wmain(int argc, wchar_t** argv) {
     }
 
     int unresolved = 0;
+    if (simulation && !InspectTasks(mapped, image, file_size.QuadPart)) {
+        std::puts("simulation: task validation failed");
+        ++unresolved;
+    }
     if (resolve_zlib) {
         std::puts("[zlib_functions]");
         const auto resolutions = vic3::zlib::ResolveFunctions(mapped, false);
