@@ -28,6 +28,10 @@ constexpr std::uint32_t kMaxSortedElements = 1u << 20;
 constexpr std::size_t kRadixMinimumElements = 512;
 constexpr std::size_t kLargeSortedElements = 65536;
 constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
+constexpr std::size_t kPointerBuffersPerSort = 3;
+constexpr std::size_t kKeyBuffersPerSort = 2;
+constexpr std::size_t kSegmentOffsetBytes =
+    kSegmentCount * sizeof(std::uint32_t);
 constexpr std::size_t kMaximumRadixPasses = 3;
 constexpr std::size_t kTelemetrySyncCalls = 1024;
 constexpr std::array<std::uint8_t, 16> kSortFunctionPrefix{{
@@ -318,7 +322,9 @@ bool StableSortPointersByOffset24Reference(void** begin, void** end) {
 }
 
 std::size_t SortWorkspaceBytesForElements(std::size_t count) {
-    return count * sizeof(void*) * 3;
+    return count * sizeof(void*) * kPointerBuffersPerSort +
+        count * sizeof(std::uint32_t) * kKeyBuffersPerSort +
+        kSegmentOffsetBytes;
 }
 
 bool TestRunSortHook(void** begin, void** end, std::uint64_t count,
