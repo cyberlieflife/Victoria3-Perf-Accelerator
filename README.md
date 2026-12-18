@@ -310,6 +310,7 @@ The local suites cover:
 - the full 17-export `version.dll` proxy;
 - PE identity, `.pdata` ranges, relative call targets, and pattern scanning;
 - task target ranges for all seven validated simulation functions;
+- task timing forwarding with timing enabled, disabled, and toggled across threads;
 - stable radix sort equivalence, stability, pass selection, and workspace limits;
 - startup metadata, miss, listing, and enumeration replay behavior;
 - zlib-ng plaintext and Adler-32 parity;
