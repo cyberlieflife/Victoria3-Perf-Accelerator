@@ -241,9 +241,10 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
         eligible
             ? SortWorkspaceBytesForElements(static_cast<std::size_t>(count))
             : SIZE_MAX;
+    const std::size_t workspace_budget =
+        g_workspace_budget.load(std::memory_order_relaxed);
     const bool can_optimize =
-        eligible &&
-        required_bytes <= g_workspace_budget.load(std::memory_order_relaxed);
+        eligible && required_bytes <= workspace_budget;
     if (g_state.config.telemetry_enabled) {
         if (g_thread_telemetry.calls >= kTelemetrySyncCalls) {
             FlushThreadTelemetry(g_thread_telemetry);
@@ -287,9 +288,10 @@ bool StableSortPointersByOffset24(void* const* begin, void* const* end) {
     if (count < 2) {
         return true;
     }
+    const std::size_t workspace_budget =
+        g_workspace_budget.load(std::memory_order_relaxed);
     if (count > kMaxSortedElements ||
-        SortWorkspaceBytesForElements(count) >
-            g_workspace_budget.load(std::memory_order_relaxed)) {
+        SortWorkspaceBytesForElements(count) > workspace_budget) {
         return false;
     }
     if (count > g_temporary.size()) {
