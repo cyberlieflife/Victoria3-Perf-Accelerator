@@ -94,6 +94,32 @@ struct DirectoryCacheEntry {
     uint64_t expires_at = 0;
 };
 
+struct DirectoryKey {
+    wchar_t kind = L'\0';
+    int info_level = 0;
+    int search_ops = 0;
+    std::wstring path;
+
+    bool operator==(const DirectoryKey& other) const {
+        return kind == other.kind && info_level == other.info_level &&
+            search_ops == other.search_ops &&
+            _wcsicmp(path.c_str(), other.path.c_str()) == 0;
+    }
+};
+
+struct DirectoryKeyHash {
+    std::size_t operator()(const DirectoryKey& key) const {
+        std::size_t hash = std::hash<std::wstring>{}(key.path);
+        hash ^= static_cast<std::size_t>(key.kind) +
+            (hash << 6) + (hash >> 2);
+        hash ^= static_cast<std::size_t>(key.info_level) +
+            (hash << 6) + (hash >> 2);
+        hash ^= static_cast<std::size_t>(key.search_ops) +
+            (hash << 6) + (hash >> 2);
+        return hash;
+    }
+};
+
 struct DirectoryHandle {
     enum class Mode {
         PassThrough,
@@ -104,7 +130,7 @@ struct DirectoryHandle {
     HANDLE original = INVALID_HANDLE_VALUE;
     std::shared_ptr<const DirectoryListing> listing;
     size_t next_index = 0;
-    std::wstring cache_key;
+    DirectoryKey cache_key;
     std::vector<CachedFindData> captured;
     bool cacheable = true;
     bool complete = false;
@@ -125,8 +151,10 @@ std::shared_mutex g_attribute_lock;
 std::shared_mutex g_directory_lock;
 std::shared_mutex g_handle_lock;
 std::unordered_map<std::wstring, AttributeEntry> g_attribute_cache;
-std::unordered_map<std::wstring, DirectoryMissEntry> g_directory_miss_entries;
-std::unordered_map<std::wstring, DirectoryCacheEntry> g_directory_listings;
+std::unordered_map<DirectoryKey, DirectoryMissEntry, DirectoryKeyHash>
+    g_directory_miss_entries;
+std::unordered_map<DirectoryKey, DirectoryCacheEntry, DirectoryKeyHash>
+    g_directory_listings;
 std::unordered_map<HANDLE, std::shared_ptr<DirectoryHandle>> g_directory_handles;
 // Outstanding enumerations can outlive the startup window.
 std::atomic<bool> g_has_directory_handles{false};
@@ -197,21 +225,8 @@ bool ShouldCacheError(DWORD error) {
            error == ERROR_INVALID_NAME;
 }
 
-std::wstring MakeDirectoryKey(wchar_t kind, LPCWSTR path, int info_level, int search_ops) {
-    std::wstring value(path);
-    std::wstring key;
-    key.reserve(value.size() + 32);
-    key.push_back(kind);
-    key.push_back(L'|');
-    key.append(std::to_wstring(info_level));
-    key.push_back(L'|');
-    key.append(std::to_wstring(search_ops));
-    key.push_back(L'|');
-    key.append(value);
-    return key;
-}
-
-bool LookupDirectoryMiss(const std::wstring& key, uint64_t now, DWORD& last_error) {
+bool LookupDirectoryMiss(const DirectoryKey& key, uint64_t now,
+                         DWORD& last_error) {
     std::shared_lock lock(g_directory_lock);
     const auto iterator = g_directory_miss_entries.find(key);
     if (iterator == g_directory_miss_entries.end() || iterator->second.expires_at <= now) {
@@ -222,7 +237,8 @@ bool LookupDirectoryMiss(const std::wstring& key, uint64_t now, DWORD& last_erro
     return true;
 }
 
-void StoreDirectoryMiss(const std::wstring& key, DWORD last_error, uint64_t now) {
+void StoreDirectoryMiss(const DirectoryKey& key, DWORD last_error,
+                        uint64_t now) {
     if (g_directory_miss_entries.size() >= g_max_entries) {
         RemoveExpiredEntries(g_directory_miss_entries, now);
         if (g_directory_miss_entries.size() >= g_max_entries) {
@@ -232,7 +248,7 @@ void StoreDirectoryMiss(const std::wstring& key, DWORD last_error, uint64_t now)
     g_directory_miss_entries[key] = DirectoryMissEntry{last_error, now + g_cache_ttl_ms};
 }
 
-bool LookupDirectoryListing(const std::wstring& key, uint64_t now,
+bool LookupDirectoryListing(const DirectoryKey& key, uint64_t now,
                             std::shared_ptr<const DirectoryListing>& listing) {
     std::shared_lock lock(g_directory_lock);
     const auto iterator = g_directory_listings.find(key);
@@ -255,7 +271,7 @@ void RemoveExpiredDirectoryListings(uint64_t now) {
     }
 }
 
-void StoreDirectoryListing(const std::wstring& key,
+void StoreDirectoryListing(const DirectoryKey& key,
                            std::shared_ptr<const DirectoryListing> listing,
                            uint64_t now) {
     if (listing == nullptr || listing->entries.empty() ||
@@ -320,7 +336,7 @@ std::shared_ptr<DirectoryHandle> RemoveDirectoryHandle(HANDLE handle) {
     return result;
 }
 
-HANDLE CreateReplayHandle(const std::wstring& key,
+HANDLE CreateReplayHandle(const DirectoryKey& key,
                           std::shared_ptr<const DirectoryListing> listing,
                           LPWIN32_FIND_DATAW find_data) {
     if (find_data == nullptr || listing == nullptr || listing->entries.empty()) {
@@ -337,7 +353,7 @@ HANDLE CreateReplayHandle(const std::wstring& key,
     return value;
 }
 
-HANDLE WrapOriginalHandle(HANDLE original, const std::wstring& key,
+HANDLE WrapOriginalHandle(HANDLE original, const DirectoryKey& key,
                           const WIN32_FIND_DATAW& first_entry) {
     if (original == INVALID_HANDLE_VALUE) {
         return original;
@@ -496,7 +512,7 @@ HANDLE WINAPI HookFindFirstFileW(LPCWSTR file_name, LPWIN32_FIND_DATAW find_data
     }
 
     const uint64_t now = GetTickCount64();
-    const std::wstring key = MakeDirectoryKey(L'W', file_name, -1, -1);
+    const DirectoryKey key{L'W', -1, -1, file_name};
     if (g_directory_miss_cache) {
         DWORD cached_error = ERROR_SUCCESS;
         if (LookupDirectoryMiss(key, now, cached_error)) {
@@ -543,11 +559,11 @@ HANDLE WINAPI HookFindFirstFileExW(LPCWSTR file_name, FINDEX_INFO_LEVELS info_le
     }
 
     const uint64_t now = GetTickCount64();
-    std::wstring key;
-    if (active && (g_directory_miss_cache || g_directory_listing_ex_enabled)) {
-        key = MakeDirectoryKey(L'X', file_name, static_cast<int>(info_level),
-                              static_cast<int>(search_ops));
-    }
+    const bool cache_key_required =
+        active && (g_directory_miss_cache || g_directory_listing_ex_enabled);
+    const DirectoryKey key{
+        L'X', static_cast<int>(info_level), static_cast<int>(search_ops),
+        cache_key_required ? std::wstring(file_name) : std::wstring{}};
     if (g_directory_miss_cache && active) {
         DWORD cached_error = ERROR_SUCCESS;
         if (LookupDirectoryMiss(key, now, cached_error)) {
