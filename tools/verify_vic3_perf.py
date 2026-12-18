@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+from project_version import read_version
+
 
 def read(root: Path, relative: str) -> str:
     return (root / relative).read_text(encoding="utf-8-sig")
@@ -70,10 +72,23 @@ def main() -> int:
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
 
+    version = read_version(args.root)
     source = read(args.root, "src/plugin/simulation_sort.cpp")
     plugin_main = read(args.root, "src/plugin/plugin_main.cpp")
     readme = read(args.root, "README.md")
     readme_cn = read(args.root, "README_CN.md")
+    archive = f"Victoria3-Perf-Accelerator-v{version}-win64.zip"
+
+    require(rf"`v{re.escape(version)}`", readme, "English release version")
+    require(rf"`v{re.escape(version)}`", readme_cn, "Chinese release version")
+    require(re.escape(archive), readme, "English release archive")
+    require(re.escape(archive), readme_cn, "Chinese release archive")
+    package_source = read(args.root, "tools/package_release.py")
+    require(
+        r"VERSION",
+        package_source + read(args.root, "tools/project_version.py"),
+        "shared release version",
+    )
 
     bits = int(require(r"kSegmentBits = (\d+);", source, "segment bits").group(1))
     minimum = int(require(
@@ -131,6 +146,7 @@ def main() -> int:
 
     defaults = require_profile_defaults(args.root)
     print(json.dumps({
+        "version": version,
         "radix_bits": bits,
         "radix_passes": passes,
         "radix_minimum": minimum,

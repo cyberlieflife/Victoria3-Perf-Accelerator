@@ -5,6 +5,8 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from project_version import read_version
+
 
 RELEASE_FILES = (
     "version.dll",
@@ -23,13 +25,14 @@ def main() -> int:
         type=Path,
         default=Path(__file__).resolve().parents[1],
     )
-    parser.add_argument("--version", default="0.2.0")
+    parser.add_argument("--version")
     args = parser.parse_args()
 
     root = args.root.resolve()
+    version = args.version or read_version(root)
     dist = root / "dist"
-    archive = dist / f"Victoria3-Perf-Accelerator-v{args.version}-win64.zip"
-    staging = root / "work" / f"release-v{args.version}"
+    archive = dist / f"Victoria3-Perf-Accelerator-v{version}-win64.zip"
+    staging = root / "work" / f"release-v{version}"
     missing = [
         relative
         for relative in RELEASE_FILES

@@ -5,6 +5,8 @@ import json
 import re
 from pathlib import Path
 
+from project_version import read_version
+
 
 DEFAULT_STRATEGIES = Path("common/ai_strategies/00_default_strategy.txt")
 DIPLOMATIC_STRATEGIES = Path("common/ai_strategies/02_diplomatic_strategies.txt")
@@ -119,7 +121,7 @@ def main() -> None:
     metadata = {
         "name": "V3PA AI Compute Optimizer",
         "id": "",
-        "version": "0.2.0",
+        "version": read_version(Path(__file__).resolve().parents[1]),
         "supported_game_version": "1.15.3",
         "short_description": (
             "Replaces repeated country-state traversal with direct state-region "
