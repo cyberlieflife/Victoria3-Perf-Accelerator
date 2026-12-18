@@ -94,15 +94,16 @@ void SortPointers(void** begin, void** end) {
     std::uint32_t changed_bits = 0;
     std::uint64_t inversions = 0;
     const std::uint32_t reference_key = SortKey(begin[0]);
-    for (std::size_t index = 0; index < count; ++index) {
+    std::uint32_t previous_key = reference_key;
+    g_sorted_keys[0] = reference_key;
+    for (std::size_t index = 1; index < count; ++index) {
         const std::uint32_t key = SortKey(begin[index]);
         g_sorted_keys[index] = key;
-        if (index != 0) {
-            changed_bits |= reference_key ^ key;
-            if (g_sorted_keys[index - 1] > key) {
-                ++inversions;
-            }
+        changed_bits |= reference_key ^ key;
+        if (previous_key > key) {
+            ++inversions;
         }
+        previous_key = key;
     }
     g_state.inversions = inversions;
     if (inversions == 0) {
