@@ -4,6 +4,8 @@
 #include "common/cpu_topology.h"
 #include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
+#include "plugin/simulation_compute.h"
+#include "plugin/simulation_sort.h"
 #include "plugin/task_scheduler.h"
 #include "tests/zlib_legacy.h"
 #include "vic3/zlib_observe.h"
@@ -13,6 +15,9 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +29,34 @@ namespace {
 
 int g_failures = 0;
 int (*g_test_hook_original)(int) = nullptr;
+
+std::atomic<std::uint32_t> g_compute_route_count{0};
+
+__declspec(noinline) void WINAPI TestComputeHookTarget0(void*, void*) { g_compute_route_count.fetch_add(1); }
+__declspec(noinline) void WINAPI TestComputeHookTarget1(void*, void*) { g_compute_route_count.fetch_add(2); }
+__declspec(noinline) void WINAPI TestComputeHookTarget2(void*, void*) { g_compute_route_count.fetch_add(3); }
+__declspec(noinline) void WINAPI TestComputeHookTarget3(void*, void*) { g_compute_route_count.fetch_add(4); }
+__declspec(noinline) void WINAPI TestComputeHookTarget4(void*, void*) { g_compute_route_count.fetch_add(5); }
+__declspec(noinline) void WINAPI TestComputeHookTarget5(void*, void*) { g_compute_route_count.fetch_add(6); }
+__declspec(noinline) void WINAPI TestComputeHookTarget6(void*, void*) { g_compute_route_count.fetch_add(7); }
+
+__declspec(noinline) void* WINAPI TestSortHookTarget(
+    void** begin, void** end, std::uint64_t, std::uint64_t, bool) {
+    std::stable_sort(
+        begin, end,
+        [](const void* left, const void* right) {
+            std::uint32_t left_key = 0;
+            std::uint32_t right_key = 0;
+            std::memcpy(&left_key,
+                        static_cast<const std::uint8_t*>(left) + 0x18,
+                        sizeof(left_key));
+            std::memcpy(&right_key,
+                        static_cast<const std::uint8_t*>(right) + 0x18,
+                        sizeof(right_key));
+            return left_key < right_key;
+        });
+    return begin;
+}
 
 void Expect(bool condition, const char* message) {
     if (!condition) {
@@ -125,6 +158,35 @@ void TestCompactTaskPlacement() {
            "compact placement rotates groups by physical core");
     Expect(vic3::process::SelectNormalTaskProcessor(topology, 2, true) == 0,
            "compact placement wraps groups after the last core");
+}
+
+void TestTaskPlacementLimits() {
+    vic3::cpu::Topology topology{};
+    topology.cores = {
+        {0, 1, vic3::cpu::CoreKind::performance, {0, 1}},
+        {2, 1, vic3::cpu::CoreKind::performance, {2, 3}},
+        {4, 1, vic3::cpu::CoreKind::efficiency, {4}},
+    };
+    topology.max_efficiency_class = 1;
+    topology.performance_processors = {0, 1, 2, 3};
+    topology.efficiency_processors = {4};
+    const auto lanes = vic3::cpu::SpreadLogicalProcessors(
+        topology, vic3::cpu::CoreKind::performance);
+    Expect(lanes.size() == 4 && lanes[0] == 0 && lanes[1] == 2,
+           "task placement starts from the reserved P lane");
+    // A group below the spill threshold receives a P lane before E-core overflow.
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 0, false) == 2,
+           "the first normal worker receives a P lane");
+    Expect(vic3::process::SelectNormalTaskProcessor(topology, 3, false) == 4,
+           "normal overflow reaches the efficiency lane");
+    Expect(vic3::process::ProcessorClassMask(topology, 2) == 0x0F,
+           "processor class mask contains performance lanes");
+    Expect(vic3::process::ProcessorClassMask(topology, 4) == 0x10,
+           "processor class mask contains efficiency lanes");
+    Expect(vic3::process::TaskProcessorClassMask(topology, 2, false) == 0x0E,
+           "normal task mask reserves the main-thread P lane");
+    Expect(vic3::process::TaskProcessorClassMask(topology, 4, true) == 0x10,
+           "low-priority mask keeps the full efficiency class");
 }
 
 void TestTopologyClassification(vic3::cpu::Topology topology) {
@@ -263,6 +325,232 @@ void TestFunctionHook() {
     Expect(call_target(5) == 6, "function hook restores the original");
 }
 
+void TestComputeTimingRecorder() {
+    vic3::compute::TestResetTimingRecorder();
+    const std::uint64_t begin = 1000;
+    const std::uint64_t end = 1017;
+    vic3::compute::TestRecordTiming(
+        1, begin, end, 1000000000);
+    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
+    Expect(snapshot.calls == 1, "compute timing records one invocation");
+    Expect(snapshot.total_ns == 17, "compute timing records elapsed nanoseconds");
+    Expect(snapshot.max_ns == snapshot.total_ns,
+           "compute timing records the maximum invocation");
+
+    vic3::compute::TestRecordTiming(
+        1, begin, begin + 3, 1000000000);
+    const auto second = vic3::compute::TestGetTimingSnapshot(1);
+    Expect(second.calls == 2,
+           "compute timing accumulates repeated invocations");
+    Expect(second.total_ns == 20,
+           "compute timing accumulates elapsed nanoseconds");
+    Expect(second.max_ns == snapshot.max_ns,
+           "compute timing retains the maximum across invocations");
+    Expect(vic3::compute::TestGetTimingSnapshot(8).calls == 0,
+           "compute timing rejects an unknown task id");
+    Expect(std::string(vic3::compute::TaskName(
+               vic3::compute::Task::update_pop_growth)) == "UpdatePopGrowth",
+           "compute timing exposes stable task names");
+}
+
+void TestComputeFunctionForwarding() {
+    vic3::compute::Shutdown();
+    const std::array<void*, 7> targets = {{
+        reinterpret_cast<void*>(&TestComputeHookTarget0),
+        reinterpret_cast<void*>(&TestComputeHookTarget1),
+        reinterpret_cast<void*>(&TestComputeHookTarget2),
+        reinterpret_cast<void*>(&TestComputeHookTarget3),
+        reinterpret_cast<void*>(&TestComputeHookTarget4),
+        reinterpret_cast<void*>(&TestComputeHookTarget5),
+        reinterpret_cast<void*>(&TestComputeHookTarget6),
+    }};
+    Expect(vic3::compute::TestInstallHooks(targets.data()),
+           "compute timing installs the task detours");
+    g_compute_route_count.store(0);
+    const auto target = [] {
+        using TargetFn = void(WINAPI*)(void*, void*);
+        volatile TargetFn function = &TestComputeHookTarget0;
+        function(nullptr, nullptr);
+    };
+    target();
+    Expect(g_compute_route_count.load() == 1,
+           "compute timing forwards through the installed task detour");
+    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
+    Expect(snapshot.calls >= 1,
+           "compute timing counts the forwarded task invocation");
+    Expect(vic3::compute::GetStatus().installed_hooks == 7,
+           "compute timing installs all validated task detours");
+    vic3::compute::Shutdown();
+    g_compute_route_count.store(0);
+    const auto original = reinterpret_cast<void (*)()>(
+        &TestComputeHookTarget0);
+    original();
+    Expect(g_compute_route_count.load() == 1,
+           "compute timing restores the original task function");
+}
+
+void TestSimulationSort() {
+    struct Element {
+        std::uint32_t padding = 0;
+        std::uint32_t member = 0;
+        std::uint32_t reserved0 = 0;
+        std::uint32_t reserved1 = 0;
+        std::uint32_t reserved2 = 0;
+        std::uint32_t reserved3 = 0;
+        std::uint32_t key = 0;
+    };
+    static_assert(offsetof(Element, key) == 0x18);
+    vic3::compute::TestResetSortWorkspace();
+    constexpr std::size_t kHookElements = 16384;
+    std::vector<Element> elements(kHookElements);
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(
+            (index * 37) % 11);
+    }
+    std::vector<void*> pointers;
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    std::vector<void*> expected = pointers;
+    std::stable_sort(expected.begin(), expected.end(),
+                     [](const void* left, const void* right) {
+                         std::uint32_t left_key = 0;
+                         std::uint32_t right_key = 0;
+                         std::memcpy(&left_key,
+                                     static_cast<const std::uint8_t*>(left) + 0x18,
+                                     sizeof(left_key));
+                         std::memcpy(&right_key,
+                                     static_cast<const std::uint8_t*>(right) + 0x18,
+                                     sizeof(right_key));
+                         return left_key < right_key;
+                     });
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts a contiguous pointer array");
+    Expect(pointers == expected,
+           "simulation sort orders the 32-bit key and keeps equal keys stable");
+    vic3::compute::TestResetSortRecorder();
+    Expect(vic3::compute::TestRunSortHook(
+               pointers.data(), pointers.data() + pointers.size(), pointers.size(),
+               pointers.size(), true, reinterpret_cast<const void*>(
+                   static_cast<void*>(&TestSortHookTarget))),
+           "simulation sort hook invokes its installed path");
+    const auto hook_snapshot = vic3::compute::TestGetSortSnapshot();
+    Expect(hook_snapshot.calls == 1 && hook_snapshot.elements == pointers.size(),
+           "simulation sort hook records optimized work");
+    Expect(hook_snapshot.medium_calls == 1,
+           "simulation sort records the optimized size bucket");
+    Expect(hook_snapshot.fallbacks == 0 && hook_snapshot.failures == 0,
+           "simulation sort hook reports successful work");
+    vic3::compute::TestResetSortRecorder();
+    Expect(vic3::compute::TestRunSortHook(
+               pointers.data(), pointers.data() + pointers.size(), pointers.size(),
+               pointers.size(), false, reinterpret_cast<const void*>(
+                   static_cast<void*>(&TestSortHookTarget))),
+           "simulation sort hook accepts its fallback path");
+    const auto fallback_snapshot = vic3::compute::TestGetSortSnapshot();
+    Expect(fallback_snapshot.calls == 1 && fallback_snapshot.fallbacks == 1,
+           "simulation sort hook reports fallback work");
+    Expect(fallback_snapshot.medium_calls == 0,
+           "simulation sort does not count disabled calls as optimized work");
+    vic3::compute::TestResetSortRecorder();
+    constexpr std::size_t kSmallElements = 4096;
+    std::vector<Element> small_elements(kSmallElements);
+    std::vector<void*> small_pointers;
+    for (auto& element : small_elements) {
+        small_pointers.push_back(&element);
+    }
+    Expect(vic3::compute::TestRunSortHook(
+               small_pointers.data(),
+               small_pointers.data() + small_pointers.size(),
+               small_pointers.size(), small_pointers.size(), true,
+               reinterpret_cast<const void*>(
+                   static_cast<void*>(&TestSortHookTarget))),
+           "simulation sort hook leaves arrays below the radix threshold on the original path");
+    const auto small_snapshot = vic3::compute::TestGetSortSnapshot();
+    Expect(small_snapshot.calls == 1 && small_snapshot.fallbacks == 1 &&
+               small_snapshot.elements == 0 &&
+               small_snapshot.small_calls == 1 &&
+               small_snapshot.medium_calls == 0 &&
+               small_snapshot.large_calls == 0,
+           "simulation sort hook leaves small arrays on the original path");
+    vic3::compute::TestSetSortWorkspaceBudget(0);
+    Expect(!vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort reports a workspace limit");
+    vic3::compute::TestResetSortWorkspace();
+    vic3::compute::TestResetSortRecorder();
+    Expect(vic3::compute::TestGetSortSnapshot().calls == 0,
+           "simulation sort snapshot starts empty");
+}
+
+void TestSimulationSortScaling() {
+    struct Element {
+        std::uint32_t reserved[6]{};
+        std::uint32_t key = 0;
+    };
+    static_assert(offsetof(Element, key) == 0x18);
+    using Clock = std::chrono::steady_clock;
+    const auto benchmark = [](auto sort, std::vector<void*>& pointers) {
+        constexpr std::size_t kRounds = 7;
+        std::vector<std::uint64_t> times(kRounds);
+        for (std::size_t round = 0; round < kRounds; ++round) {
+            const auto begin = Clock::now();
+            sort(pointers.data(), pointers.data() + pointers.size());
+            const auto end = Clock::now();
+            times[round] = static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    end - begin)
+                    .count());
+            std::uint32_t state = static_cast<std::uint32_t>(
+                0x9E3779B9u ^ pointers.size());
+            for (std::size_t index = 0; index < pointers.size(); ++index) {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                const std::size_t other =
+                    static_cast<std::size_t>(state) % pointers.size();
+                std::swap(pointers[index], pointers[other]);
+            }
+        }
+        std::sort(times.begin(), times.end());
+        return times[kRounds / 2];
+    };
+    for (const std::size_t count : {32, 64, 128, 512, 2048, 4096, 16384}) {
+        std::vector<Element> elements(count);
+        std::vector<void*> candidate;
+        candidate.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            elements[index].key = static_cast<std::uint32_t>(
+                (index * 37) % 11);
+            candidate.push_back(&elements[index]);
+        }
+        std::vector<void*> expected = candidate;
+        Expect(vic3::compute::StableSortPointersByOffset24Reference(
+                   expected.data(), expected.data() + expected.size()),
+               "reference sort accepts a duplicate-heavy pointer array");
+        Expect(vic3::compute::StableSortPointersByOffset24(
+                   candidate.data(), candidate.data() + candidate.size()),
+               "candidate sort accepts a duplicate-heavy pointer array");
+        Expect(candidate == expected,
+               "candidate sort matches the stable reference at scale");
+        candidate = expected;
+        const auto original_ns = benchmark(
+            vic3::compute::StableSortPointersByOffset24Reference,
+            candidate);
+        candidate = expected;
+        const auto candidate_ns = benchmark(
+            vic3::compute::StableSortPointersByOffset24,
+            candidate);
+        std::printf(
+            "sort benchmark count=%zu reference_ns=%llu candidate_ns=%llu\n",
+            count,
+            static_cast<unsigned long long>(original_ns),
+            static_cast<unsigned long long>(candidate_ns));
+    }
+}
+
 void TestVictoriaZlibBridge() {
     const wchar_t* executable =
         L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
@@ -272,8 +560,10 @@ void TestVictoriaZlibBridge() {
         return;
     }
 
-    const auto status =
-        vic3::zlib::StartBridge(image, vic3::zlib::Mode::canary, 1);
+    vic3::zlib::Config config{};
+    config.mode = vic3::zlib::Mode::canary;
+    config.canary_level = 1;
+    const auto status = vic3::zlib::StartBridge(image, config);
     Expect(status.resolved, "Victoria 3 zlib bridge resolves its targets");
     Expect(status.installed, "Victoria 3 zlib bridge installs function detours");
     std::vector<std::uint8_t> data(4096, 0x41);
@@ -526,9 +816,14 @@ int wmain() {
     TestCpuTopology();
     TestSyntheticTopologyPolicy();
     TestCompactTaskPlacement();
+    TestTaskPlacementLimits();
     TestTaskClassification();
     TestCriticalSectionTune();
     TestFunctionHook();
+    TestComputeTimingRecorder();
+    TestComputeFunctionForwarding();
+    TestSimulationSort();
+    TestSimulationSortScaling();
     TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();
     TestRealVictoriaSavePath();

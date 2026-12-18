@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstdint>
 #include <vector>
 
 namespace vic3::process {
@@ -142,6 +143,86 @@ uint32_t SelectNormalTaskProcessor(const vic3::cpu::Topology& performance_topolo
         : performance_cores[group % performance_cores.size()]->logical_processors.front();
 }
 
+bool ApplyHardAffinity(HANDLE thread, uint32_t processor) {
+    if (thread == nullptr || g_topology.empty()) {
+        return false;
+    }
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const uint32_t processor_count = std::min<std::uint32_t>(
+        info.dwNumberOfProcessors, static_cast<std::uint32_t>(sizeof(KAFFINITY) * 8));
+    if (processor >= processor_count) {
+        return false;
+    }
+    return SetThreadAffinityMask(
+               thread, static_cast<KAFFINITY>(1) << processor) != 0;
+}
+
+uint64_t ProcessorClassMask(const vic3::cpu::Topology& topology,
+                            uint32_t processor) {
+    const auto found = std::find_if(
+        topology.cores.begin(), topology.cores.end(),
+        [processor](const vic3::cpu::Core& core) {
+            return std::find(core.logical_processors.begin(),
+                             core.logical_processors.end(),
+                             processor) != core.logical_processors.end();
+        });
+    if (found == topology.cores.end()) {
+        return 0;
+    }
+    uint64_t mask = 0;
+    for (const auto& core : topology.cores) {
+        if (core.kind != found->kind) {
+            continue;
+        }
+        for (const uint32_t lane : core.logical_processors) {
+            if (lane < 64) {
+                mask |= static_cast<uint64_t>(1) << lane;
+            }
+        }
+    }
+    return mask;
+}
+
+uint64_t TaskProcessorClassMask(const vic3::cpu::Topology& topology,
+                                uint32_t processor, bool low_priority) {
+    uint64_t mask = ProcessorClassMask(topology, processor);
+    if (!low_priority && topology.performance_processors.size() > 1) {
+        const uint32_t reserved = topology.primary_performance_processor();
+        if (reserved < 64) {
+            mask &= ~(static_cast<uint64_t>(1) << reserved);
+        }
+    }
+    return mask;
+}
+
+bool ApplyCoreClassAffinity(HANDLE thread, uint32_t processor,
+                            bool low_priority) {
+    if (thread == nullptr || GetActiveProcessorGroupCount() != 1) {
+        return false;
+    }
+    const uint64_t mask = TaskProcessorClassMask(g_topology, processor,
+                                                 low_priority);
+    if (mask == 0) {
+        return false;
+    }
+    return SetThreadAffinityMask(thread, static_cast<KAFFINITY>(mask)) != 0;
+}
+
+bool TuneTaskThreadExecution(HANDLE thread) {
+    if (thread == nullptr) {
+        return false;
+    }
+    THREAD_POWER_THROTTLING_STATE state{};
+    state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+    state.StateMask = 0;
+    const bool throttling_disabled =
+        SetThreadInformation(thread, ThreadPowerThrottling, &state,
+                             sizeof(state)) != FALSE;
+    return throttling_disabled;
+}
+
 Status Initialize(const Config& config, DWORD main_thread_id) {
     g_main_thread_id = main_thread_id;
     SelectIdealProcessor(g_status.ideal_processor, g_status.main_core_efficiency,
@@ -169,6 +250,11 @@ Status Initialize(const Config& config, DWORD main_thread_id) {
         config.low_priority_task_thread_limit != 0
             ? config.low_priority_task_thread_limit
             : g_status.efficiency_cores;
+    g_status.normal_task_spill_threshold = config.normal_task_spill_threshold;
+    g_status.hard_affinity = config.hard_affinity;
+    g_status.core_class_affinity = config.core_class_affinity;
+    g_status.normal_task_priority_boosted = config.boost_normal_task_priority;
+    g_status.task_execution_tuned = config.tune_task_execution;
     if (config.enable_timer_resolution) {
         g_timer_period_active = timeBeginPeriod(1) == TIMERR_NOERROR;
         g_status.timer_resolution_set = g_timer_period_active;
