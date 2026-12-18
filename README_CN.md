@@ -40,7 +40,7 @@
 - 目录枚举缓存只保留回放所需的元数据和 `MAX_PATH` 文件名，不再为每条记录保留
   两份 `WIN32_FIND_DATAW` 的长文件名数组。
 - 可选的原生稳定指针排序钩子已与 Victoria 3 1.15.3 排序器核对。它只对至少
-  2048 个元素的连续指针区使用四趟 LSD 基数排序，其余输入全部回落原函数。
+  16384 个元素的连续指针区使用三趟 11 位 LSD 基数排序，其余输入全部回落原函数。
 - 离线测试覆盖 PE 解析、特征串扫描、代理转发、插件加载、目录缓存正确性、命中统计
   完整目录枚举回放及全部代理导出接口。压缩测试使用原始 zlib 1.2.11 验证
   zlib-ng 输出对应的明文与 Adler-32。本机存在 Victoria 3 存档时，测试还会解码
@@ -156,6 +156,12 @@ D:\Python313\python.exe tools\verify_vic3_script.py work\v3pa_ai_compute
 
 生成的目录包含 `optimization_report.txt`，列出精确替换数量和被修改的文件。
 
+校验文档中的模拟调优参数是否仍与源码一致：
+
+```bat
+D:\Python313\python.exe tools\verify_vic3_perf.py
+```
+
 集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
 文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
 绑定统计和 `READY` 日志：
@@ -168,7 +174,7 @@ dist\victoria3.exe
 
 当前版本为 0.2.0，模拟速度主线改为游戏内部 AI 策略计算优化。可选
 V3PA AI Compute Optimizer 会把 `00_default_strategy.txt` 和
-`02_diplomatic_strategies.txt` 中 12 处重复的国家州遍历换成直接州区域查询。
+`02_diplomatic_strategies.txt` 中 14 处重复的国家州遍历换成直接州区域查询。
 线程亲和、CPU 时间观测和任务线程节流控制、ANSI 文件 API 覆盖、启动缓存与
 可按方向选择的 zlib-ng canary 桥作为辅助改动。紧凑目录缓存降低加载窗口内的
 内存压力。稳定指针排序在不同数组规模上的基准结果不一致，因此继续保持可选。

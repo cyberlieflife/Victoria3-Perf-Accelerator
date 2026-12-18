@@ -52,8 +52,9 @@ ship as a separate mod.
 - Cached directory enumerations keep only the metadata and `MAX_PATH` names needed for
   replay, avoiding the two fixed long-name arrays carried by every `WIN32_FIND_DATAW`.
 - An opt-in internal stable pointer-sort hook is validated against the Victoria 3
-  1.15.3 sorter. It uses a four-pass LSD radix sort only for contiguous arrays of at
-  least 2048 elements and falls back to the original function for every other case.
+  1.15.3 sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays
+  of at least 16384 elements and falls back to the original function for every other
+  case.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
@@ -184,6 +185,12 @@ D:\Python313\python.exe tools\verify_vic3_script.py work\v3pa_ai_compute
 The generated directory includes `optimization_report.txt` with the exact
 replacement count and patched files.
 
+Verify that the documented simulation tuning still matches the source:
+
+```bat
+D:\Python313\python.exe tools\verify_vic3_perf.py
+```
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat
@@ -198,7 +205,7 @@ to report `READY`.
 ## Performance Scope
 
 Version 0.2.0 makes AI strategy compute the primary simulation-speed path. The
-optional V3PA AI Compute Optimizer replaces 12 repeated country-state traversal
+optional V3PA AI Compute Optimizer replaces 14 repeated country-state traversal
 checks with direct state-region lookups in `00_default_strategy.txt` and
 `02_diplomatic_strategies.txt`. Worker affinity, CPU-time telemetry, task-thread
 throttling control, ANSI file API coverage, startup metadata caching, and the
