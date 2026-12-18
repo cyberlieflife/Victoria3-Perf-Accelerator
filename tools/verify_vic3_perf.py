@@ -32,7 +32,7 @@ def main() -> int:
         r"kRadixMinimumElements = (\d+);", source, "radix threshold"
     ).group(1))
     passes = int(require(
-        r"pass < (\d+); \+\+pass", source, "radix passes"
+        r"kMaximumRadixPasses = (\d+);", source, "maximum radix passes"
     ).group(1))
 
     if bits * passes < 32 or bits * (passes - 1) >= 32:
