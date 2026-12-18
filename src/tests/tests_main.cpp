@@ -666,6 +666,31 @@ void TestSimulationSort() {
     Expect(active_segments.passes == 1 && active_segments.pass_calls == 1,
            "simulation sort skips radix passes for unchanged low segments");
     for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(
+            (index * 0x9E3779B9u) ^ (index << 11));
+    }
+    pointers.clear();
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    std::vector<void*> full_pass_expected = pointers;
+    std::stable_sort(full_pass_expected.begin(), full_pass_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts keys that use all three passes");
+    Expect(pointers == full_pass_expected,
+           "simulation sort preserves order across all three radix passes");
+    const auto full_pass_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(full_pass_state.passes == 3 &&
+               full_pass_state.final_copies == 0,
+           "simulation sort writes the final pass back to the source array");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(index * 31);
     }
     pointers.clear();
