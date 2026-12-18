@@ -91,6 +91,8 @@ ThreadTelemetry::~ThreadTelemetry() {
 
 thread_local ThreadTelemetry g_thread_telemetry;
 thread_local std::vector<void*> g_temporary;
+// The third pointer buffer lets a full three-pass sort finish without a copy.
+thread_local std::vector<void*> g_temporary_result;
 thread_local std::vector<std::uint32_t> g_temporary_keys;
 thread_local std::vector<std::uint32_t> g_sorted_keys;
 thread_local std::array<std::uint32_t, kSegmentCount> g_segment_offsets{};
@@ -171,11 +173,23 @@ void SortPointers(void** begin, void** end) {
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
+    if (passes == kMaximumRadixPasses &&
+        count > g_temporary_result.size()) {
+        g_temporary_result.resize(count);
+    }
     void** source = begin;
     void** destination = g_temporary.data();
+    if (passes == kMaximumRadixPasses) {
+        destination = g_temporary_result.data();
+    }
     std::uint32_t* source_keys = g_sorted_keys.data();
     std::uint32_t* destination_keys = g_temporary_keys.data();
     for (std::size_t pass = 0; pass < passes; ++pass) {
+        if (pass + 1 == passes && passes == kMaximumRadixPasses) {
+            destination = source == begin
+                ? g_temporary_result.data()
+                : begin;
+        }
         g_segment_offsets.fill(0);
         const std::size_t shift = active_segments[pass] * kSegmentBits;
         for (std::size_t index = 0; index < count; ++index) {
@@ -325,6 +339,9 @@ SortStatus InitializeSort(const SortConfig& config) {
     if (g_temporary.capacity() < kMaxSortedElements) {
         g_temporary.reserve(kMaxSortedElements);
     }
+    if (g_temporary_result.capacity() < kMaxSortedElements) {
+        g_temporary_result.reserve(kMaxSortedElements);
+    }
     if (g_temporary_keys.capacity() < kMaxSortedElements) {
         g_temporary_keys.reserve(kMaxSortedElements);
     }
@@ -429,6 +446,8 @@ void TestFlushSortThreadTelemetry() {
 void TestResetSortWorkspace() {
     g_temporary.clear();
     g_temporary.shrink_to_fit();
+    g_temporary_result.clear();
+    g_temporary_result.shrink_to_fit();
     g_temporary_keys.clear();
     g_temporary_keys.shrink_to_fit();
     g_sorted_keys.clear();
