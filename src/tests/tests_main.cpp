@@ -522,6 +522,16 @@ void TestSimulationSort() {
                small_snapshot.medium_calls == 0 &&
                small_snapshot.large_calls == 0,
            "simulation sort hook leaves small arrays on the original path");
+    const std::size_t workspace_bytes =
+        vic3::compute::SortWorkspaceBytesForElements(pointers.size());
+    vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes / 2);
+    Expect(!vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort reserves source and destination pointer arrays");
+    vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes);
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts its source and destination workspace");
     vic3::compute::TestSetSortWorkspaceBudget(0);
     Expect(!vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),

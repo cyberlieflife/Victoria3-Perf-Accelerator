@@ -53,6 +53,8 @@ struct State {
 State g_state{};
 vic3::hook::FunctionHookManager g_hook;
 thread_local std::vector<void*> g_temporary;
+thread_local std::vector<std::uint32_t> g_temporary_keys;
+thread_local std::vector<std::uint32_t> g_sorted_keys;
 thread_local std::array<std::uint32_t, kSegmentCount> g_segment_offsets{};
 std::atomic<std::size_t> g_workspace_budget{kDefaultWorkspaceBudget};
 
@@ -81,10 +83,16 @@ void SortPointers(void** begin, void** end) {
     if (count < 2) {
         return;
     }
+    if (count > g_sorted_keys.size()) {
+        g_sorted_keys.resize(count);
+        g_temporary_keys.resize(count);
+    }
     std::uint32_t changed_bits = 0;
-    std::uint32_t reference_key = SortKey(begin[0]);
-    for (std::size_t index = 1; index < count; ++index) {
-        changed_bits |= reference_key ^ SortKey(begin[index]);
+    const std::uint32_t reference_key = SortKey(begin[0]);
+    for (std::size_t index = 0; index < count; ++index) {
+        const std::uint32_t key = SortKey(begin[index]);
+        g_sorted_keys[index] = key;
+        changed_bits |= reference_key ^ key;
     }
     if (changed_bits == 0) {
         return;
@@ -99,12 +107,14 @@ void SortPointers(void** begin, void** end) {
     }
     void** source = begin;
     void** destination = g_temporary.data();
+    std::uint32_t* source_keys = g_sorted_keys.data();
+    std::uint32_t* destination_keys = g_temporary_keys.data();
     for (std::size_t pass = 0; pass < passes; ++pass) {
         g_segment_offsets.fill(0);
         const std::size_t shift = pass * kSegmentBits;
         for (std::size_t index = 0; index < count; ++index) {
             const std::size_t segment =
-                (SortKey(source[index]) >> shift) & kSegmentMask;
+                (source_keys[index] >> shift) & kSegmentMask;
             ++g_segment_offsets[segment];
         }
         std::size_t offset = 0;
@@ -116,10 +126,14 @@ void SortPointers(void** begin, void** end) {
         for (std::size_t index = 0; index < count; ++index) {
             void* value = source[index];
             const std::size_t segment =
-                (SortKey(value) >> shift) & kSegmentMask;
-            destination[g_segment_offsets[segment]++] = value;
+                (source_keys[index] >> shift) & kSegmentMask;
+            const std::size_t destination_index =
+                g_segment_offsets[segment]++;
+            destination[destination_index] = value;
+            destination_keys[destination_index] = source_keys[index];
         }
         std::swap(source, destination);
+        std::swap(source_keys, destination_keys);
     }
     if (source != begin) {
         std::copy(source, source + count, begin);
@@ -177,7 +191,7 @@ bool StableSortPointersByOffset24(void* const* begin, void* const* end) {
         return true;
     }
     if (count > kMaxSortedElements ||
-        count * sizeof(void*) >
+        SortWorkspaceBytesForElements(count) >
             g_workspace_budget.load(std::memory_order_relaxed)) {
         return false;
     }
@@ -200,7 +214,7 @@ bool StableSortPointersByOffset24Reference(void** begin, void** end) {
 }
 
 std::size_t SortWorkspaceBytesForElements(std::size_t count) {
-    return count * sizeof(void*);
+    return count * sizeof(void*) * 2;
 }
 
 bool TestRunSortHook(void** begin, void** end, std::uint64_t count,
@@ -225,8 +239,14 @@ SortStatus InitializeSort(const SortConfig& config) {
     if (!config.enabled) {
         return g_state.status;
     }
-    if (g_temporary.capacity() < kRadixMinimumElements) {
-        g_temporary.reserve(kRadixMinimumElements);
+    if (g_temporary.capacity() < kMaxSortedElements) {
+        g_temporary.reserve(kMaxSortedElements);
+    }
+    if (g_temporary_keys.capacity() < kMaxSortedElements) {
+        g_temporary_keys.reserve(kMaxSortedElements);
+    }
+    if (g_sorted_keys.capacity() < kMaxSortedElements) {
+        g_sorted_keys.reserve(kMaxSortedElements);
     }
     vic3::pe::ModuleInfo image{};
     if (!vic3::pe::InspectModule(GetModuleHandleW(nullptr), image) ||
@@ -294,6 +314,10 @@ void TestResetSortRecorder() {
 void TestResetSortWorkspace() {
     g_temporary.clear();
     g_temporary.shrink_to_fit();
+    g_temporary_keys.clear();
+    g_temporary_keys.shrink_to_fit();
+    g_sorted_keys.clear();
+    g_sorted_keys.shrink_to_fit();
     g_segment_offsets.fill(0);
     g_workspace_budget.store(kDefaultWorkspaceBudget,
                              std::memory_order_relaxed);
