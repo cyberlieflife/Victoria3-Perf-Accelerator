@@ -129,13 +129,20 @@ void RecordInvocation(Task task, LARGE_INTEGER begin, LARGE_INTEGER end) {
 
 using TickTaskFunction = void(WINAPI*)(void*, void*);
 
+struct alignas(64) HookRuntime {
+    std::atomic<bool> timing_enabled{false};
+};
+
+std::array<HookRuntime, 7> g_hook_runtime{};
+
 template <Task TaskValue, std::size_t Index>
 void WINAPI HookTickTask(void* context, void* frame) {
     void* original = g_state.hooks[Index].original;
     if (original == nullptr) {
         return;
     }
-    if (!g_state.timing_enabled.load(std::memory_order_relaxed)) {
+    if (!g_hook_runtime[Index].timing_enabled.load(
+            std::memory_order_relaxed)) {
         reinterpret_cast<TickTaskFunction>(original)(context, frame);
         return;
     }
@@ -181,11 +188,18 @@ void TestResetTimingRecorder() {
     }
 }
 
+void SetTimingEnabled(bool enabled) {
+    g_state.timing_enabled.store(enabled, std::memory_order_relaxed);
+    for (auto& runtime : g_hook_runtime) {
+        runtime.timing_enabled.store(enabled, std::memory_order_relaxed);
+    }
+}
+
 Status Initialize(const Config& config) {
     FlushThreadTelemetry(g_thread_telemetry);
     g_thread_telemetry = {};
     g_state.config = config;
-    g_state.timing_enabled.store(false, std::memory_order_relaxed);
+    SetTimingEnabled(false);
     g_state.status = {};
     for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
         g_state.calls[index].store(0, std::memory_order_relaxed);
@@ -227,7 +241,7 @@ Status Initialize(const Config& config) {
         return g_state.status;
     }
     g_state.status.initialized = true;
-    g_state.timing_enabled.store(true, std::memory_order_relaxed);
+    SetTimingEnabled(true);
     return g_state.status;
 }
 
@@ -281,12 +295,12 @@ bool TestInstallHooks(void* const* targets) {
         return false;
     }
     g_state.status.initialized = true;
-    g_state.timing_enabled.store(true, std::memory_order_relaxed);
+    SetTimingEnabled(true);
     return true;
 }
 
 void TestSetTimingEnabled(bool enabled) {
-    g_state.timing_enabled.store(enabled, std::memory_order_relaxed);
+    SetTimingEnabled(enabled);
 }
 
 std::uint64_t GetTotalCalls() {
@@ -350,7 +364,7 @@ TaskSnapshot TestGetTimingSnapshot(std::uint32_t task_id) {
 
 void Shutdown() {
     g_function_hooks.Uninstall();
-    g_state.timing_enabled.store(false, std::memory_order_relaxed);
+    SetTimingEnabled(false);
     for (auto& hook : g_state.hooks) {
         hook.target = nullptr;
         hook.original = nullptr;

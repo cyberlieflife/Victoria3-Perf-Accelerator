@@ -529,6 +529,40 @@ void TestComputeTimingDisabledForwarding() {
     vic3::compute::Shutdown();
 }
 
+void TestComputeTimingToggleStress() {
+    vic3::compute::Shutdown();
+    const std::array<void*, 7> targets = {{
+        reinterpret_cast<void*>(&TestComputeHookTarget0),
+        reinterpret_cast<void*>(&TestComputeHookTarget1),
+        reinterpret_cast<void*>(&TestComputeHookTarget2),
+        reinterpret_cast<void*>(&TestComputeHookTarget3),
+        reinterpret_cast<void*>(&TestComputeHookTarget4),
+        reinterpret_cast<void*>(&TestComputeHookTarget5),
+        reinterpret_cast<void*>(&TestComputeHookTarget6),
+    }};
+    Expect(vic3::compute::TestInstallHooks(targets.data()),
+           "compute timing installs hooks for toggle stress");
+    vic3::compute::TestResetTimingRecorder();
+    g_compute_route_count.store(0);
+    std::thread worker([] {
+        using TargetFn = void(WINAPI*)(void*, void*);
+        volatile TargetFn function = &TestComputeHookTarget0;
+        for (std::size_t call = 0; call < 4096; ++call) {
+            function(nullptr, nullptr);
+        }
+    });
+    for (std::size_t toggle = 0; toggle < 1024; ++toggle) {
+        vic3::compute::TestSetTimingEnabled((toggle & 1) == 0);
+    }
+    worker.join();
+    vic3::compute::TestSetTimingEnabled(true);
+    Expect(g_compute_route_count.load() > 0,
+           "toggle stress keeps every task forwarded");
+    Expect(vic3::compute::TestGetTimingSnapshot(1).calls <= 4096,
+           "toggle stress never counts a task twice");
+    vic3::compute::Shutdown();
+}
+
 void TestSimulationSort() {
     struct Element {
         std::uint32_t padding = 0;
@@ -1219,6 +1253,7 @@ int wmain() {
     TestComputeTimingAggregation();
     TestComputeFunctionForwarding();
     TestComputeTimingDisabledForwarding();
+    TestComputeTimingToggleStress();
     TestSimulationSort();
     TestSimulationSortScaling();
     TestDirectoryListingStoreBudget();
