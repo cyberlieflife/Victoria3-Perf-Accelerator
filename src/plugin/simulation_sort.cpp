@@ -44,6 +44,7 @@ struct State {
     std::uint64_t radix_passes = 0;
     std::uint64_t radix_calls = 0;
     std::uint64_t changed_bits = 0;
+    std::uint64_t inversions = 0;
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> elements{0};
     std::atomic<std::uint64_t> fallbacks{0};
@@ -91,13 +92,20 @@ void SortPointers(void** begin, void** end) {
         g_temporary_keys.resize(count);
     }
     std::uint32_t changed_bits = 0;
+    std::uint64_t inversions = 0;
     const std::uint32_t reference_key = SortKey(begin[0]);
     for (std::size_t index = 0; index < count; ++index) {
         const std::uint32_t key = SortKey(begin[index]);
         g_sorted_keys[index] = key;
-        changed_bits |= reference_key ^ key;
+        if (index != 0) {
+            changed_bits |= reference_key ^ key;
+            if (g_sorted_keys[index - 1] > key) {
+                ++inversions;
+            }
+        }
     }
-    if (changed_bits == 0) {
+    g_state.inversions = inversions;
+    if (inversions == 0) {
         return;
     }
     std::array<std::size_t, kMaximumRadixPasses> active_segments{};
@@ -350,13 +358,15 @@ SortSnapshot TestGetSortSnapshot() {
 
 SortTestSnapshot TestGetSortTestSnapshot() {
     return SortTestSnapshot{
-        g_state.radix_passes, g_state.radix_calls, g_state.changed_bits};
+        g_state.radix_passes, g_state.radix_calls, g_state.changed_bits,
+        g_state.inversions};
 }
 
 void TestResetSortTestRecorder() {
     g_state.radix_passes = 0;
     g_state.radix_calls = 0;
     g_state.changed_bits = 0;
+    g_state.inversions = 0;
 }
 
 }  // namespace vic3::compute

@@ -502,6 +502,21 @@ void TestSimulationSort() {
     const auto active_segments = vic3::compute::TestGetSortTestSnapshot();
     Expect(active_segments.passes == 1 && active_segments.pass_calls == 1,
            "simulation sort skips radix passes for unchanged low segments");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(index * 31);
+    }
+    pointers.clear();
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts ordered input");
+    const auto ordered_input = vic3::compute::TestGetSortTestSnapshot();
+    Expect(ordered_input.inversions == 0 && ordered_input.pass_calls == 0,
+           "simulation sort skips radix passes for ordered input");
     vic3::compute::TestResetSortRecorder();
     Expect(vic3::compute::TestRunSortHook(
                pointers.data(), pointers.data() + pointers.size(), pointers.size(),
