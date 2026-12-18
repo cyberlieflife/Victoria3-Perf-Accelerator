@@ -45,6 +45,8 @@ ListingStoreSnapshot TestStoreDirectoryListings(
     size_t listing_count, size_t entries_per_listing,
     size_t max_cached_entries, uint32_t ttl_ms);
 
+std::size_t TestDirectoryKeyHash(const std::wstring& path);
+
 Status Initialize(const Config& config);
 
 void Shutdown();

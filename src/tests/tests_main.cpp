@@ -958,6 +958,9 @@ void TestSimulationSortScaling() {
 }
 
 void TestDirectoryListingStoreBudget() {
+    Expect(vic3::vfs::TestDirectoryKeyHash(L"C:\\Mods\\Test") ==
+               vic3::vfs::TestDirectoryKeyHash(L"c:\\mods\\test"),
+           "directory cache hash matches case-insensitive keys");
     const auto normal = vic3::vfs::TestStoreDirectoryListings(
         1000, 8, 100000, 5000);
     Expect(normal.cached_entries == 8000,

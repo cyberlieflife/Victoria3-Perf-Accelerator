@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cwctype>
 #include <memory>
 #include <atomic>
 #include <mutex>
@@ -109,7 +110,12 @@ struct DirectoryKey {
 
 struct DirectoryKeyHash {
     std::size_t operator()(const DirectoryKey& key) const {
-        std::size_t hash = std::hash<std::wstring>{}(key.path);
+        std::size_t hash = 1469598103934665603ull;
+        for (const wchar_t character : key.path) {
+            hash ^= static_cast<std::size_t>(
+                std::towupper(static_cast<wint_t>(character)));
+            hash *= 1099511628211ull;
+        }
         hash ^= static_cast<std::size_t>(key.kind) +
             (hash << 6) + (hash >> 2);
         hash ^= static_cast<std::size_t>(key.info_level) +
@@ -673,6 +679,10 @@ BOOL WINAPI HookFindClose(HANDLE handle) {
 }
 
 }  // namespace
+
+std::size_t TestDirectoryKeyHash(const std::wstring& path) {
+    return DirectoryKeyHash{}(DirectoryKey{L'W', -1, -1, path});
+}
 
 ListingStoreSnapshot TestStoreDirectoryListings(
     size_t listing_count, size_t entries_per_listing,
