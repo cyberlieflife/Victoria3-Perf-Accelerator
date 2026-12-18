@@ -98,7 +98,7 @@ This table prevents microbenchmarks and offline tests from being presented as a 
 10. **zlib-ng compression bridge**
     - **Victoria 3 limitation**: the game links a static zlib 1.2.11 implementation for compressed streams and save payloads.
     - **Implementation**: resolves eight zlib functions from unique `.pdata` ranges and routes validated level-1 deflate streams and compatible inflate streams through zlib-ng 2.3.3. A thread-local hit keeps consecutive calls to the same stream off the global adapter mutex; resets and ends still update the shared table. Other levels remain native.
-    - **Verification**: compressed output is decoded by the original zlib 1.2.11. Plaintext and Adler-32 must match. When a local Victoria 3 `gamestate` exists, the tests perform a complete round trip.
+    - **Verification**: compressed output is decoded by the original zlib 1.2.11. Plaintext and Adler-32 must match. The level-1 stream also survives `deflateReset` and reuses the cached native adapter. When a local Victoria 3 `gamestate` exists, the tests perform a complete round trip.
 
 11. **Fail-closed `version.dll` proxy**
     - **Implementation**: forwards all 17 system `version.dll` exports and loads the accelerator only in a host named `victoria3.exe`.

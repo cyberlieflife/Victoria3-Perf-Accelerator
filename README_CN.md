@@ -98,7 +98,7 @@
 10. **zlib-ng 压缩桥**
     - **Victoria 3 原版局限**：游戏使用静态 zlib 1.2.11 处理压缩流与存档负载。
     - **改进**：通过唯一 `.pdata` 边界定位 8 个 zlib 函数，把已验证的 level-1 deflate 流和兼容 inflate 流交给 zlib-ng 2.3.3。同一线程连续处理同一条流时直接复用线程本地适配器，不再重复竞争全局流表互斥锁；reset 与 end 仍同步更新共享表。其他压缩等级继续调用原版。
-    - **验证**：zlib-ng 输出必须能被原始 zlib 1.2.11 解码，明文和 Adler-32 必须一致。本机存在 Victoria 3 `gamestate` 时，测试会执行完整往返。
+    - **验证**：zlib-ng 输出必须能被原始 zlib 1.2.11 解码，明文和 Adler-32 必须一致。level-1 流经过 `deflateReset` 后仍复用本机适配器。本机存在 Victoria 3 `gamestate` 时，测试会执行完整往返。
 
 11. **失败关闭的 `version.dll` 代理**
     - **实现**：完整转发系统 `version.dll` 的 17 个导出，只在名为 `victoria3.exe` 的宿主中加载加速插件。
