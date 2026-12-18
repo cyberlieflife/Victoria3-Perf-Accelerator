@@ -124,6 +124,13 @@ void TestPeInspection() {
            "current module has a valid PE header");
     Expect(image.machine == IMAGE_FILE_MACHINE_AMD64, "current module is amd64");
     Expect(image.image_size != 0, "image size is present");
+    const std::array<std::uint8_t, 6> call_bytes{
+        0xE8, 0x05, 0x00, 0x00, 0x00, 0xC3};
+    const auto calls = vic3::pe::DecodeRelativeCalls(
+        call_bytes.data(), call_bytes.size(), 0x1000);
+    Expect(calls.size() == 1 && calls[0].instruction_rva == 0x1000 &&
+               calls[0].target_rva == 0x100A,
+           "relative call decoder resolves the target rva");
 }
 
 void TestTopologyPolicy(const vic3::cpu::Topology& topology) {

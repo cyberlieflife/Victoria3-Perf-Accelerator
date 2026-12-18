@@ -123,6 +123,17 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
         std::printf("%s candidate_rva=0x%X begin=0x%X end=0x%X size=%u\n",
                     task.name, task.entry, function.begin_rva,
                     function.end_rva, function.end_rva - function.begin_rva);
+        if (function.begin_rva < text.rva ||
+            function.end_rva - text.rva > text.size) {
+            continue;
+        }
+        const auto calls = vic3::pe::DecodeRelativeCalls(
+            bytes + text_offset + (function.begin_rva - text.rva),
+            function.end_rva - function.begin_rva, function.begin_rva);
+        for (const auto& call : calls) {
+            std::printf("%s call_rva=0x%X target_rva=0x%X\n", task.name,
+                        call.instruction_rva, call.target_rva);
+        }
     }
     return true;
 }

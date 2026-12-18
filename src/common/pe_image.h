@@ -41,6 +41,11 @@ struct FunctionRange {
     std::uint32_t end_rva = 0;
 };
 
+struct RelativeCall {
+    std::uint32_t instruction_rva = 0;
+    std::uint32_t target_rva = 0;
+};
+
 bool InspectImage(const void* image, std::string_view path, ModuleInfo& output);
 
 bool InspectModule(HMODULE module, ModuleInfo& output);
@@ -57,6 +62,10 @@ std::vector<FunctionRange> EnumerateFunctions(const void* image, bool loaded);
 
 bool FindFunction(const void* image, bool loaded, std::uint32_t rva,
                   FunctionRange& output);
+
+std::vector<RelativeCall> DecodeRelativeCalls(const std::uint8_t* code,
+                                               std::size_t size,
+                                               std::uint32_t begin_rva);
 
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name);
 

@@ -296,6 +296,29 @@ bool FindFunction(const void* image, bool loaded, std::uint32_t rva,
     return false;
 }
 
+std::vector<RelativeCall> DecodeRelativeCalls(const std::uint8_t* code,
+                                               std::size_t size,
+                                               std::uint32_t begin_rva) {
+    std::vector<RelativeCall> result;
+    if (code == nullptr || size < 5) {
+        return result;
+    }
+    for (std::size_t offset = 0; offset + 5 <= size; ++offset) {
+        if (code[offset] != 0xE8) {
+            continue;
+        }
+        std::int32_t displacement = 0;
+        std::memcpy(&displacement, code + offset + 1, sizeof(displacement));
+        const std::uint32_t instruction_rva =
+            begin_rva + static_cast<std::uint32_t>(offset);
+        result.push_back(RelativeCall{
+            instruction_rva,
+            instruction_rva + 5 + static_cast<std::uint32_t>(displacement),
+        });
+    }
+    return result;
+}
+
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name) {
     for (const auto& entry : EnumerateImports(module)) {
         if (_wcsicmp(entry.module.c_str(), std::wstring(module_name).c_str()) == 0 &&
