@@ -570,20 +570,25 @@ HANDLE WINAPI HookFindFirstFileExW(LPCWSTR file_name, FINDEX_INFO_LEVELS info_le
         telemetry::RecordLargeFetchHint();
     }
 
+    if (!active) {
+        return g_original_find_first_file_ex(
+            file_name, info_level, find_data, search_ops, search_filter,
+            effective_flags);
+    }
     const uint64_t now = GetTickCount64();
     const bool cache_key_required =
-        active && (g_directory_miss_cache || g_directory_listing_ex_enabled);
+        g_directory_miss_cache || g_directory_listing_ex_enabled;
     const DirectoryKey key{
         L'X', static_cast<int>(info_level), static_cast<int>(search_ops),
         cache_key_required ? std::wstring(file_name) : std::wstring{}};
-    if (g_directory_miss_cache && active) {
+    if (g_directory_miss_cache) {
         DWORD cached_error = ERROR_SUCCESS;
         if (LookupDirectoryMiss(key, now, cached_error)) {
             SetLastError(cached_error);
             return INVALID_HANDLE_VALUE;
         }
     }
-    if (g_directory_listing_ex_enabled && active) {
+    if (g_directory_listing_ex_enabled) {
         std::shared_ptr<const DirectoryListing> listing;
         if (LookupDirectoryListing(key, now, listing)) {
             return CreateReplayHandle(key, std::move(listing),
@@ -594,13 +599,13 @@ HANDLE WINAPI HookFindFirstFileExW(LPCWSTR file_name, FINDEX_INFO_LEVELS info_le
     HANDLE result = g_original_find_first_file_ex(
         file_name, info_level, find_data, search_ops, search_filter, effective_flags);
     if (result != INVALID_HANDLE_VALUE) {
-        if (g_directory_listing_ex_enabled && active && find_data != nullptr) {
+        if (g_directory_listing_ex_enabled && find_data != nullptr) {
             return WrapOriginalHandle(
                 result, key, *static_cast<const WIN32_FIND_DATAW*>(find_data));
         }
         return result;
     }
-    if (!g_directory_miss_cache || !active) {
+    if (!g_directory_miss_cache) {
         return result;
     }
     const DWORD last_error = GetLastError();
