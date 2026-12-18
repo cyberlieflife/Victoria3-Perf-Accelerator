@@ -116,6 +116,39 @@ bool ExerciseStartupFileApis(const std::wstring& directory) {
         CloseHandle(ansi_handle);
     }
 
+    const std::string ansi_question_path = [&]() {
+        char buffer[MAX_PATH]{};
+        const int length = WideCharToMultiByte(
+            CP_ACP, 0, version_path.c_str(), -1, buffer,
+            static_cast<int>(std::size(buffer)), nullptr, nullptr);
+        if (length <= 0) {
+            return std::string{};
+        }
+        std::string path(buffer);
+        const char* file_name = std::strrchr(path.c_str(), '\\');
+        const std::size_t position =
+            file_name == nullptr ? 0 : static_cast<std::size_t>(file_name - path.c_str() + 1);
+        path.insert(position, "?");
+        return path;
+    }();
+    if (!ansi_question_path.empty()) {
+        const HANDLE ansi_question = CreateFileA(
+            ansi_question_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (ansi_question != INVALID_HANDLE_VALUE) {
+            std::fputs("ANSI '?' path resolved through the wide fallback\n", stderr);
+            CloseHandle(ansi_question);
+            return false;
+        }
+        if (GetLastError() != ERROR_FILE_NOT_FOUND &&
+            GetLastError() != ERROR_PATH_NOT_FOUND &&
+            GetLastError() != ERROR_INVALID_NAME) {
+            std::fprintf(stderr, "ANSI '?' path changed its error: %u\n",
+                         GetLastError());
+            return false;
+        }
+    }
+
     WIN32_FILE_ATTRIBUTE_DATA missing_first{};
     WIN32_FILE_ATTRIBUTE_DATA missing_second{};
     const BOOL missing_result_first =

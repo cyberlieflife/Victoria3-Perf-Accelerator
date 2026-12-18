@@ -450,9 +450,8 @@ HANDLE WINAPI HookCreateFileA(LPCSTR file_name, DWORD desired_access, DWORD shar
         (flags_and_attributes & (FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_DELETE_ON_CLOSE |
                                  FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_SEQUENTIAL_SCAN)) == 0 &&
         IsAllowedPath(wide.c_str())) {
-        // Convert once so the sequential hint and original error semantics stay intact.
-        const HANDLE result = g_original_create_file(
-            wide.c_str(), desired_access, share_mode, security_attributes,
+        const HANDLE result = g_original_create_file_a(
+            file_name, desired_access, share_mode, security_attributes,
             creation_disposition, flags_and_attributes | FILE_FLAG_SEQUENTIAL_SCAN,
             template_file);
         if (result != INVALID_HANDLE_VALUE) {
