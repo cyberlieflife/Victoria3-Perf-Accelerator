@@ -311,7 +311,7 @@ bool StableSortPointersByOffset24Reference(void** begin, void** end) {
 }
 
 std::size_t SortWorkspaceBytesForElements(std::size_t count) {
-    return count * sizeof(void*) * 2;
+    return count * sizeof(void*) * 3;
 }
 
 bool TestRunSortHook(void** begin, void** end, std::uint64_t count,

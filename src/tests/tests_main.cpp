@@ -742,11 +742,11 @@ void TestSimulationSort() {
     vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes / 2);
     Expect(!vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),
-           "simulation sort reserves source and destination pointer arrays");
+           "simulation sort reserves all three pointer arrays");
     vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes);
     Expect(vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),
-           "simulation sort accepts its source and destination workspace");
+           "simulation sort accepts the three-buffer workspace");
     vic3::compute::TestSetSortWorkspaceBudget(0);
     Expect(!vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),
