@@ -126,7 +126,10 @@ void SortPointers(void** begin, void** end) {
         g_temporary_keys.resize(count);
     }
     std::uint32_t changed_bits = 0;
+#ifdef VIC3_PERF_TESTING
     std::uint64_t inversions = 0;
+    bool ordered = true;
+#endif
     const std::uint32_t reference_key = SortKey(begin[0]);
     std::uint32_t previous_key = reference_key;
     g_sorted_keys[0] = reference_key;
@@ -134,15 +137,24 @@ void SortPointers(void** begin, void** end) {
         const std::uint32_t key = SortKey(begin[index]);
         g_sorted_keys[index] = key;
         changed_bits |= reference_key ^ key;
+#ifdef VIC3_PERF_TESTING
         if (previous_key > key) {
             ++inversions;
+            ordered = false;
         }
+#endif
         previous_key = key;
     }
+#ifdef VIC3_PERF_TESTING
     g_state.inversions = inversions;
-    if (inversions == 0) {
+    if (ordered) {
         return;
     }
+#else
+    if (previous_key == reference_key && changed_bits == 0) {
+        return;
+    }
+#endif
     std::array<std::size_t, kMaximumRadixPasses> active_segments{};
     std::size_t passes = 0;
     for (std::size_t segment = 0; segment < kMaximumRadixPasses; ++segment) {
