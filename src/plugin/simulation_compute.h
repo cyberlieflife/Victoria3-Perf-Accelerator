@@ -55,4 +55,6 @@ void TestResetTimingRecorder();
 
 bool TestInstallHooks(void* const* targets);
 
+void TestSetTimingEnabled(bool enabled);
+
 }  // namespace vic3::compute

@@ -503,6 +503,32 @@ void TestComputeFunctionForwarding() {
            "compute timing restores the original task function");
 }
 
+void TestComputeTimingDisabledForwarding() {
+    vic3::compute::Shutdown();
+    const std::array<void*, 7> targets = {{
+        reinterpret_cast<void*>(&TestComputeHookTarget0),
+        reinterpret_cast<void*>(&TestComputeHookTarget1),
+        reinterpret_cast<void*>(&TestComputeHookTarget2),
+        reinterpret_cast<void*>(&TestComputeHookTarget3),
+        reinterpret_cast<void*>(&TestComputeHookTarget4),
+        reinterpret_cast<void*>(&TestComputeHookTarget5),
+        reinterpret_cast<void*>(&TestComputeHookTarget6),
+    }};
+    Expect(vic3::compute::TestInstallHooks(targets.data()),
+           "disabled compute timing installs the task detours");
+    vic3::compute::TestResetTimingRecorder();
+    vic3::compute::TestSetTimingEnabled(false);
+    g_compute_route_count.store(0);
+    using TargetFn = void(WINAPI*)(void*, void*);
+    volatile TargetFn function = &TestComputeHookTarget0;
+    function(nullptr, nullptr);
+    Expect(g_compute_route_count.load() == 1,
+           "disabled compute timing forwards the task");
+    Expect(vic3::compute::TestGetTimingSnapshot(1).calls == 0,
+           "disabled compute timing skips timestamp counters");
+    vic3::compute::Shutdown();
+}
+
 void TestSimulationSort() {
     struct Element {
         std::uint32_t padding = 0;
@@ -1192,6 +1218,7 @@ int wmain() {
     TestComputeTimingRecorder();
     TestComputeTimingAggregation();
     TestComputeFunctionForwarding();
+    TestComputeTimingDisabledForwarding();
     TestSimulationSort();
     TestSimulationSortScaling();
     TestDirectoryListingStoreBudget();

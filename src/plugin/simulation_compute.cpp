@@ -26,6 +26,7 @@ struct TaskHook {
 struct State {
     Config config{};
     Status status{};
+    std::atomic<bool> timing_enabled{false};
     std::array<TaskHook, 7> hooks{{
         {Task::recalculate_modifier_nodes, "RecalculateModifierNodes", 0x147E6E0},
         {Task::update_pop_growth, "UpdatePopGrowth", 0xE8B1F0},
@@ -130,12 +131,17 @@ using TickTaskFunction = void(WINAPI*)(void*, void*);
 
 template <Task TaskValue, std::size_t Index>
 void WINAPI HookTickTask(void* context, void* frame) {
-    LARGE_INTEGER begin{};
-    QueryPerformanceCounter(&begin);
-    if (g_state.hooks[Index].original == nullptr) {
+    void* original = g_state.hooks[Index].original;
+    if (original == nullptr) {
         return;
     }
-    reinterpret_cast<TickTaskFunction>(g_state.hooks[Index].original)(context, frame);
+    if (!g_state.timing_enabled.load(std::memory_order_relaxed)) {
+        reinterpret_cast<TickTaskFunction>(original)(context, frame);
+        return;
+    }
+    LARGE_INTEGER begin{};
+    QueryPerformanceCounter(&begin);
+    reinterpret_cast<TickTaskFunction>(original)(context, frame);
     LARGE_INTEGER end{};
     QueryPerformanceCounter(&end);
     RecordInvocation(TaskValue, begin, end);
@@ -179,6 +185,7 @@ Status Initialize(const Config& config) {
     FlushThreadTelemetry(g_thread_telemetry);
     g_thread_telemetry = {};
     g_state.config = config;
+    g_state.timing_enabled.store(false, std::memory_order_relaxed);
     g_state.status = {};
     for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
         g_state.calls[index].store(0, std::memory_order_relaxed);
@@ -220,6 +227,7 @@ Status Initialize(const Config& config) {
         return g_state.status;
     }
     g_state.status.initialized = true;
+    g_state.timing_enabled.store(true, std::memory_order_relaxed);
     return g_state.status;
 }
 
@@ -273,7 +281,12 @@ bool TestInstallHooks(void* const* targets) {
         return false;
     }
     g_state.status.initialized = true;
+    g_state.timing_enabled.store(true, std::memory_order_relaxed);
     return true;
+}
+
+void TestSetTimingEnabled(bool enabled) {
+    g_state.timing_enabled.store(enabled, std::memory_order_relaxed);
 }
 
 std::uint64_t GetTotalCalls() {
@@ -337,6 +350,7 @@ TaskSnapshot TestGetTimingSnapshot(std::uint32_t task_id) {
 
 void Shutdown() {
     g_function_hooks.Uninstall();
+    g_state.timing_enabled.store(false, std::memory_order_relaxed);
     for (auto& hook : g_state.hooks) {
         hook.target = nullptr;
         hook.original = nullptr;
