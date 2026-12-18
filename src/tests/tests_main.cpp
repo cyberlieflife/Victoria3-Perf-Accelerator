@@ -445,6 +445,37 @@ void TestSimulationSort() {
            "simulation sort accepts a contiguous pointer array");
     Expect(pointers == expected,
            "simulation sort orders the 32-bit key and keeps equal keys stable");
+    const std::vector<void*> equal_key_expected = pointers;
+    for (auto& element : elements) {
+        element.key = 0x12345678u;
+    }
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts an array with one key");
+    Expect(pointers == equal_key_expected,
+           "simulation sort preserves order when every key matches");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key =
+            static_cast<std::uint32_t>(index % 2 == 0 ? 1u : 0x801u);
+    }
+    std::vector<void*> two_pass_expected;
+    two_pass_expected.reserve(elements.size());
+    for (std::size_t index = 0; index < elements.size(); index += 2) {
+        two_pass_expected.push_back(&elements[index]);
+    }
+    for (std::size_t index = 1; index < elements.size(); index += 2) {
+        two_pass_expected.push_back(&elements[index]);
+    }
+    pointers.clear();
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts keys that need two passes");
+    Expect(pointers == two_pass_expected,
+           "simulation sort orders keys across two 11-bit segments");
     vic3::compute::TestResetSortRecorder();
     Expect(vic3::compute::TestRunSortHook(
                pointers.data(), pointers.data() + pointers.size(), pointers.size(),

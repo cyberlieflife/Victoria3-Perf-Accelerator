@@ -27,6 +27,7 @@ constexpr std::uint32_t kMaxSortedElements = 1u << 20;
 constexpr std::size_t kRadixMinimumElements = 16384;
 constexpr std::size_t kLargeSortedElements = 65536;
 constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
+constexpr std::size_t kMaximumRadixPasses = 3;
 constexpr std::array<std::uint8_t, 16> kSortFunctionPrefix{{
     0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
     0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48,
@@ -80,12 +81,25 @@ void SortPointers(void** begin, void** end) {
     if (count < 2) {
         return;
     }
+    std::uint32_t changed_bits = 0;
+    std::uint32_t reference_key = SortKey(begin[0]);
+    for (std::size_t index = 1; index < count; ++index) {
+        changed_bits |= reference_key ^ SortKey(begin[index]);
+    }
+    if (changed_bits == 0) {
+        return;
+    }
+    std::size_t passes = 1;
+    while (passes < kMaximumRadixPasses &&
+           (changed_bits >> (passes * kSegmentBits)) != 0) {
+        ++passes;
+    }
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
     void** source = begin;
     void** destination = g_temporary.data();
-    for (std::size_t pass = 0; pass < 3; ++pass) {
+    for (std::size_t pass = 0; pass < passes; ++pass) {
         g_segment_offsets.fill(0);
         const std::size_t shift = pass * kSegmentBits;
         for (std::size_t index = 0; index < count; ++index) {
