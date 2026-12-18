@@ -55,6 +55,9 @@ bool GetSection(const void* image, bool loaded, std::string_view name, SectionRa
 
 std::vector<FunctionRange> EnumerateFunctions(const void* image, bool loaded);
 
+bool FindFunction(const void* image, bool loaded, std::uint32_t rva,
+                  FunctionRange& output);
+
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name);
 
 }  // namespace vic3::pe

@@ -282,6 +282,20 @@ std::vector<FunctionRange> EnumerateFunctions(const void* image, bool loaded) {
     return result;
 }
 
+bool FindFunction(const void* image, bool loaded, std::uint32_t rva,
+                  FunctionRange& output) {
+    if (image == nullptr || rva == 0) {
+        return false;
+    }
+    for (const auto& function : EnumerateFunctions(image, loaded)) {
+        if (function.begin_rva <= rva && rva < function.end_rva) {
+            output = function;
+            return true;
+        }
+    }
+    return false;
+}
+
 void** FindIatSlot(HMODULE module, std::wstring_view module_name, std::string_view function_name) {
     for (const auto& entry : EnumerateImports(module)) {
         if (_wcsicmp(entry.module.c_str(), std::wstring(module_name).c_str()) == 0 &&

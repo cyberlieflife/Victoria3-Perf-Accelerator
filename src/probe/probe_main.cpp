@@ -67,47 +67,48 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
     }
     struct Task {
         const char* name;
-        unsigned table;
-        unsigned slot;
         unsigned entry;
     };
-    // Slot 6 is a shared dispatcher for tasks that implement slot 7.
     constexpr Task tasks[] = {
-        {"RecalculateModifierNodes", 0x475AA00, 7, 0x147E6E0},
-        {"UpdatePopGrowth", 0x4712310, 7, 0xE8B1F0},
-        {"UpdateEmployment", 0x4709C68, 6, 0xDDE8E0},
-        {"ProcessEconomicMigration", 0x4792508, 6, 0x1590A00},
-        {"UpdateWorldMarket", 0x4724978, 7, 0x1050EC0},
-        {"PrepareNavyAIData", 0x479C858, 6, 0x16B0220},
-        {"UpdateAI", 0x4797BB8, 6, 0x165C4C0},
+        {"RecalculateModifierNodes", 0x147E6E0},
+        {"UpdatePopGrowth", 0xE8B1F0},
+        {"UpdateEmployment", 0xDDE8E0},
+        {"ProcessEconomicMigration", 0x1590A00},
+        {"UpdateWorldMarket", 0x1050EC0},
+        {"PrepareNavyAIData", 0x16B0220},
+        {"UpdateAI", 0x165C4C0},
     };
     const auto* bytes = static_cast<const unsigned char*>(mapped);
-    constexpr unsigned long long base = 0x140000000ULL;
-    const auto read = [bytes](unsigned offset, auto& value) {
-        std::memcpy(&value, bytes + offset, sizeof(value));
-    };
+    vic3::pe::SectionRange text{};
+    if (!vic3::pe::GetSection(mapped, false, ".text", text)) {
+        std::puts("simulation: text section missing");
+        return false;
+    }
+    const auto text_offset = static_cast<std::size_t>(
+        text.data - static_cast<const std::uint8_t*>(mapped));
     constexpr unsigned char sort_prefix[] = {
         0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
         0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48,
     };
-    if (std::memcmp(bytes + 0x1079DC0, sort_prefix, sizeof(sort_prefix)) != 0) {
+    if (0x1079DC0 < text.rva ||
+        static_cast<std::size_t>(0x1079DC0 - text.rva) + sizeof(sort_prefix) >
+            text.size ||
+        std::memcmp(bytes + text_offset + (0x1079DC0 - text.rva),
+                    sort_prefix, sizeof(sort_prefix)) != 0) {
+        std::puts("simulation: sort prefix mismatch");
         return false;
     }
     std::puts("StablePointerSort candidate_rva=0x1079DC0");
     for (const auto& task : tasks) {
-        // Follow the MSVC complete object locator in the pinned file layout.
-        const unsigned table = task.table - 0x1800;
-        unsigned long long locator = 0, entry = 0;
-        read(table - 8, locator);
-        read(table + task.slot * 8, entry);
-        if (locator < base + 0x456F000 || locator > base + 0x540E000 ||
-            entry != base + task.entry) return false;
-        unsigned type = 0;
-        read(static_cast<unsigned>(locator - base) - 0x1800 + 12, type);
-        const std::string prefix = std::string(".?AVCTickTask_") + task.name + "@";
-        if (type < 0x540F000 || type > 0x5BDF000 ||
-            std::memcmp(bytes + type - 0x2400 + 16, prefix.data(), prefix.size())) return false;
-        std::printf("%s candidate_rva=0x%X\n", task.name, task.entry);
+        vic3::pe::FunctionRange function{};
+        if (!vic3::pe::FindFunction(mapped, false, task.entry, function)) {
+            std::printf("%s candidate_rva=0x%X function=thunk\n",
+                        task.name, task.entry);
+            continue;
+        }
+        std::printf("%s candidate_rva=0x%X begin=0x%X end=0x%X size=%u\n",
+                    task.name, task.entry, function.begin_rva,
+                    function.end_rva, function.end_rva - function.begin_rva);
     }
     return true;
 }
