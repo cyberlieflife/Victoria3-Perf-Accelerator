@@ -1,6 +1,7 @@
 """Verify documented tuning values against the implementation."""
 
 import argparse
+import configparser
 import json
 import re
 from pathlib import Path
@@ -17,6 +18,52 @@ def require(pattern: str, text: str, label: str) -> re.Match[str]:
     return match
 
 
+def require_profile_defaults(root: Path) -> dict[str, int]:
+    profile = configparser.ConfigParser(interpolation=None)
+    profile.read_string(read(root, "config/vic3_perf_accel.ini"))
+    expected = {
+        ("general", "enabled"): 1,
+        ("process", "timer_resolution"): 1,
+        ("process", "power_throttling"): 1,
+        ("process", "steer_worker_threads"): 1,
+        ("process", "core_class_affinity"): 1,
+        ("process", "hard_affinity"): 1,
+        ("process", "tune_task_execution"): 1,
+        ("process", "normal_thread_above_normal"): 1,
+        ("process", "lower_background_priority"): 1,
+        ("loading", "file_attribute_cache"): 1,
+        ("loading", "sequential_read_hint"): 1,
+        ("loading", "directory_miss_cache"): 1,
+        ("loading", "directory_listing_cache"): 1,
+        ("loading", "large_fetch_hint"): 1,
+        ("compression", "observe"): 1,
+        ("compression", "canary"): 1,
+        ("compression", "bridge_deflate"): 1,
+        ("compression", "bridge_inflate"): 1,
+        ("simulation", "compute_timing"): 1,
+        ("simulation", "stable_sort"): 1,
+        ("simulation", "stable_sort_telemetry"): 1,
+        ("telemetry", "sync_counters"): 1,
+    }
+    actual = {
+        key: profile.getint(key[0], key[1])
+        for key in expected
+    }
+    if actual != expected:
+        mismatches = {
+            f"[{section}] {key}": value
+            for (section, key), value in actual.items()
+            if value != expected[(section, key)]
+        }
+        raise ValueError(f"performance defaults are not enabled: {mismatches}")
+    if profile.getint("compression", "canary_level") != 1:
+        raise ValueError("compression canary must target the verified level")
+    return {
+        f"{section}.{key}": value
+        for (section, key), value in actual.items()
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
@@ -24,6 +71,7 @@ def main() -> int:
     args = parser.parse_args()
 
     source = read(args.root, "src/plugin/simulation_sort.cpp")
+    plugin_main = read(args.root, "src/plugin/plugin_main.cpp")
     readme = read(args.root, "README.md")
     readme_cn = read(args.root, "README_CN.md")
 
@@ -37,11 +85,11 @@ def main() -> int:
 
     if bits * passes < 32 or bits * (passes - 1) >= 32:
         raise ValueError("radix pass count does not cover a 32-bit key")
-    require(
-        rf"three-pass\s+{bits}-bit\s+LSD.*?least\s+{minimum}\s+elements",
-        readme,
-        "English radix documentation",
-    )
+    for pattern, label in (
+        (rf"three-pass\s+{bits}-bit\s+LSD", "English radix pass"),
+        (rf"at least\s+{minimum}\s+elements", "English radix threshold"),
+    ):
+        require(pattern, readme, label)
     for pattern, label in (
         (rf"三趟\s+{bits}\s+位\s+LSD", "Chinese radix pass"),
         (rf"{minimum}\s+个元素", "Chinese radix threshold"),
@@ -64,11 +112,30 @@ def main() -> int:
         )
         replacements = total
 
+    for key, value in (
+        ("main_thread_p_core", "false"),
+        ("main_thread_above_normal", "false"),
+        ("hard_affinity", "true"),
+        ("normal_thread_above_normal", "true"),
+        ("observe", "true"),
+        ("canary", "true"),
+        ("compute_timing", "true"),
+        ("stable_sort_telemetry", "true"),
+        ("sync_counters", "true"),
+    ):
+        require(
+            rf'L"{key}", {value}',
+            plugin_main,
+            f"{key} code default",
+        )
+
+    defaults = require_profile_defaults(args.root)
     print(json.dumps({
         "radix_bits": bits,
         "radix_passes": passes,
         "radix_minimum": minimum,
         "replacements": replacements,
+        "enabled_defaults": len(defaults),
     }, ensure_ascii=False))
     return 0
 
