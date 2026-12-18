@@ -1,7 +1,8 @@
 # Victoria 3 Perf Accelerator
 
-Native Windows x64 performance acceleration for Victoria 3. The current release targets
-Victoria 3 1.15.x and keeps game files and save files untouched.
+Native Windows x64 performance acceleration for Victoria 3. Version `0.2.0` targets
+Victoria 3 1.15.x and keeps game and save files untouched; internal compute changes
+ship as a separate mod.
 
 ## Current Features
 
@@ -26,6 +27,16 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
 - Named normal and low-priority task threads receive separate P-core and E-core
   placement on every SMT lane. Normal task workers use the P-core logic lanes after
   the first, and low-priority workers are capped at `BELOW_NORMAL`.
+- Core-class affinity keeps normal task workers on the P-core mask and low-priority
+  workers on the E-core mask, while Windows retains freedom to schedule within each
+  class.
+- Scheduler totals report tracked task workers, cumulative CPU time, and average CPU
+  time per tracked worker.
+- Normal task affinity excludes the P-core lane reserved for the main thread, so worker
+  expansion cannot reclaim the simulation thread's lane through the class mask.
+- Each named task worker disables Windows execution-speed throttling for its own thread.
+- Optional single-lane affinity and normal-worker priority elevation are available for
+  controlled benchmark runs.
 - An opt-in compact task-group placement can keep sibling workers on the same
   physical P core before rotating to the next core.
 - `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
@@ -36,6 +47,13 @@ Victoria 3 1.15.x and keeps game files and save files untouched.
 - An optional zlib bridge can route validated level `1` compression and decompression
   streams through zlib-ng 2.3.3 without changing save formats. It remains disabled by
   default until a live Victoria 3 save/load round trip is verified.
+- ANSI `GetFileAttributesA` and `CreateFileA` paths reuse the same startup caches and
+  sequential-read hint only when a lossless ANSI-to-Unicode conversion is possible.
+- Cached directory enumerations keep only the metadata and `MAX_PATH` names needed for
+  replay, avoiding the two fixed long-name arrays carried by every `WIN32_FIND_DATAW`.
+- An opt-in internal stable pointer-sort hook is validated against the Victoria 3
+  1.15.3 sorter. It uses a four-pass LSD radix sort only for contiguous arrays of at
+  least 2048 elements and falls back to the original function for every other case.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
@@ -87,10 +105,19 @@ the startup window. Compression observation is controlled by
 `[compression] observe`. Task-thread placement is controlled by
 `[process] steer_worker_threads`, `worker_thread_cap`, `normal_task_threads`, and
 `low_priority_task_threads`. `compact_task_groups_per_core` enables compact task
-placement when set above zero. `[telemetry] sync_counters = 1` enables the default-off
+placement when set above zero. `core_class_affinity` keeps task workers within their
+P/E class. `normal_task_spill_threshold` limits normal steering when set above zero.
+`hard_affinity` pins a worker to its selected lane, and
+`normal_thread_above_normal` raises normal-worker priority for benchmark runs.
+`[telemetry] sync_counters = 1` enables the default-off
 atomic counters for critical-section entries and thread yields. The zlib-ng path requires
 `canary = 1`, accepts compression streams whose level matches `canary_level`, and
-accepts validated zlib 1.2.11 decompression streams.
+accepts validated zlib 1.2.11 decompression streams. `bridge_deflate` and
+`bridge_inflate` limit the canary bridge by direction.
+
+`[simulation] stable_sort = 1` enables the default-off stable pointer-sort experiment.
+`[simulation] compute_timing = 1` records the validated simulation task timings without
+changing their results.
 
 `[process] critical_section_spin_count` controls the initialization-time spin budget.
 The default is `8192`; `0` preserves the Windows default.
@@ -135,6 +162,28 @@ To compare a baseline and a candidate export, use `--compare`:
 D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv
 ```
 
+Use `--frames` to report median, p95, p99, and the slowest frame totals:
+
+```bat
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --frames
+```
+
+Find fixed state-region traversal candidates in Victoria 3 script:
+
+```bat
+D:\Python313\python.exe tools\scan_state_region_checks.py "D:\Steam\steamapps\common\Victoria 3\game\common" --context ai_strategies
+```
+
+Build the optional AI strategy compute optimizer into a separate mod directory:
+
+```bat
+D:\Python313\python.exe tools\build_ai_trial.py "D:\Steam\steamapps\common\Victoria 3" work\v3pa_ai_compute
+D:\Python313\python.exe tools\verify_vic3_script.py work\v3pa_ai_compute
+```
+
+The generated directory includes `optimization_report.txt` with the exact
+replacement count and patched files.
+
 The integration test host is intentionally named `victoria3.exe`:
 
 ```bat
@@ -148,12 +197,16 @@ to report `READY`.
 
 ## Performance Scope
 
-Version 0.1.3 adds Victoria 3 1.15.3 simulation-task validation, aligned
-TickTask comparisons, clearer hotspot ranking, faster read-only directory
-enumeration, an optional Ethiopian AI region-trigger trial, and hybrid-core
-task placement that covers every P/E logical lane. The repository does not
-publish a simulation-speed multiplier without a controlled OFF/ON run on the
-same save, game speed, and hardware.
+Version 0.2.0 makes AI strategy compute the primary simulation-speed path. The
+optional V3PA AI Compute Optimizer replaces 12 repeated country-state traversal
+checks with direct state-region lookups in `00_default_strategy.txt` and
+`02_diplomatic_strategies.txt`. Worker affinity, CPU-time telemetry, task-thread
+throttling control, ANSI file API coverage, startup metadata caching, and the
+direction-selectable zlib-ng canary bridge remain supporting changes. Compacting
+directory cache entries reduces loading-window memory pressure. The stable pointer sort
+stays opt-in because its scaling benchmark is mixed across array sizes.
+The repository does not publish a simulation-speed multiplier without a
+controlled OFF/ON run on the same save, game speed, and hardware.
 
 ## Roadmap
 
