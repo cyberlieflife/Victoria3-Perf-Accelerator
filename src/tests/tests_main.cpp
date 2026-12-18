@@ -332,6 +332,17 @@ int TestHookDetour(int value) {
     return g_test_hook_original(value) + 10;
 }
 
+__declspec(noinline) int TestSecondHookTarget(int value) {
+    return value + 2;
+}
+
+using SecondHookFn = int(*)(int);
+SecondHookFn g_second_hook_original = nullptr;
+
+int TestSecondHookDetour(int value) {
+    return g_second_hook_original(value) + 20;
+}
+
 void TestFunctionHook() {
     volatile auto call_target = &TestHookTarget;
     Expect(call_target(5) == 6, "function hook target returns its baseline");
@@ -346,6 +357,26 @@ void TestFunctionHook() {
     Expect(g_test_hook_original(5) == 6, "function hook trampoline calls the original");
     manager.Uninstall();
     Expect(call_target(5) == 6, "function hook restores the original");
+
+    vic3::hook::FunctionHookManager first;
+    vic3::hook::FunctionHookManager second;
+    Expect(first.Initialize() && second.Initialize(),
+           "multiple function hook managers share initialization");
+    Expect(first.Create(reinterpret_cast<void*>(&TestHookTarget),
+                        reinterpret_cast<void*>(&TestHookDetour),
+                        reinterpret_cast<void**>(&g_test_hook_original)),
+           "first shared hook captures its trampoline");
+    Expect(second.Create(reinterpret_cast<void*>(&TestSecondHookTarget),
+                         reinterpret_cast<void*>(&TestSecondHookDetour),
+                         reinterpret_cast<void**>(&g_second_hook_original)),
+           "second shared hook captures its trampoline");
+    Expect(first.Enable() && second.Enable(),
+           "multiple function hook managers enable independently");
+    Expect(call_target(5) == 16,
+           "first shared hook redirects calls before uninstall");
+    first.Uninstall();
+    Expect(g_second_hook_original(5) == 7,
+           "second manager keeps forwarding after the first uninstalls");
 }
 
 void TestComputeTimingRecorder() {

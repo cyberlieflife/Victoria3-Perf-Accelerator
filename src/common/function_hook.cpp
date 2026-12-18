@@ -2,7 +2,15 @@
 
 #include "MinHook.h"
 
+#include <atomic>
+
 namespace vic3::hook {
+
+namespace {
+
+std::atomic<std::uint32_t> g_initialized_managers{0};
+
+}  // namespace
 
 FunctionHookManager::~FunctionHookManager() {
     Uninstall();
@@ -13,15 +21,11 @@ bool FunctionHookManager::Initialize() {
         return true;
     }
     const MH_STATUS status = MH_Initialize();
-    if (status == MH_ERROR_ALREADY_INITIALIZED) {
-        initialized_ = true;
-        return true;
-    }
-    if (status != MH_OK) {
+    if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED) {
         return false;
     }
+    g_initialized_managers.fetch_add(1, std::memory_order_relaxed);
     initialized_ = true;
-    owns_minhook_ = true;
     return true;
 }
 
@@ -65,11 +69,14 @@ void FunctionHookManager::Uninstall() {
         MH_RemoveHook(target);
     }
     targets_.clear();
-    if (initialized_ && owns_minhook_) {
-        MH_Uninitialize();
+    if (initialized_) {
+        const std::uint32_t remaining =
+            g_initialized_managers.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (remaining == 0) {
+            MH_Uninitialize();
+        }
     }
     initialized_ = false;
-    owns_minhook_ = false;
 }
 
 size_t FunctionHookManager::Count() const {

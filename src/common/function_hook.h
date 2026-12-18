@@ -24,7 +24,6 @@ private:
     std::vector<void*> targets_;
     bool initialized_ = false;
     bool enabled_ = false;
-    bool owns_minhook_ = false;
 };
 
 }  // namespace vic3::hook
