@@ -131,8 +131,18 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
             bytes + text_offset + (function.begin_rva - text.rva),
             function.end_rva - function.begin_rva, function.begin_rva);
         for (const auto& call : calls) {
-            std::printf("%s call_rva=0x%X target_rva=0x%X\n", task.name,
-                        call.instruction_rva, call.target_rva);
+            vic3::pe::FunctionRange target_range{};
+            if (vic3::pe::FindFunction(mapped, false, call.target_rva,
+                                       target_range)) {
+                std::printf("%s call_rva=0x%X target_rva=0x%X "
+                            "target_begin=0x%X target_end=0x%X target_size=%u\n",
+                            task.name, call.instruction_rva, call.target_rva,
+                            target_range.begin_rva, target_range.end_rva,
+                            target_range.end_rva - target_range.begin_rva);
+            } else {
+                std::printf("%s call_rva=0x%X target_rva=0x%X target=thunk\n",
+                            task.name, call.instruction_rva, call.target_rva);
+            }
         }
     }
     return true;
