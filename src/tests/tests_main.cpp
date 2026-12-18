@@ -600,6 +600,7 @@ void TestSimulationSort() {
                          return left_key < right_key;
                      });
     vic3::compute::TestSetSortTelemetry(true);
+    vic3::compute::TestResetSortTestRecorder();
     Expect(vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),
            "simulation sort accepts a contiguous pointer array");
@@ -638,9 +639,10 @@ void TestSimulationSort() {
     Expect(pointers == two_pass_expected,
            "simulation sort orders keys across two 11-bit segments");
     const auto two_pass_state = vic3::compute::TestGetSortTestSnapshot();
-    Expect(two_pass_state.executed_passes == 2 &&
+    Expect(two_pass_state.inversions > 0 &&
+               two_pass_state.executed_passes == 2 &&
                two_pass_state.pass_calls == 1,
-           "simulation sort skips key production after the final radix pass");
+           "simulation sort retains inversions before skipping final-pass keys");
     vic3::compute::TestResetSortTestRecorder();
     for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(
