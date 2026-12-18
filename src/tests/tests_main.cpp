@@ -644,6 +644,27 @@ void TestSimulationSort() {
     Expect(vic3::compute::TestGetSortSnapshot().calls == 0,
            "simulation sort skips counters when telemetry is disabled");
     vic3::compute::TestSetSortTelemetry(true);
+
+    std::vector<Element> thread_elements(512);
+    std::vector<void*> thread_pointers;
+    thread_pointers.reserve(thread_elements.size());
+    for (std::size_t index = 0; index < thread_elements.size(); ++index) {
+        thread_elements[index].key = static_cast<std::uint32_t>(index);
+        thread_pointers.push_back(&thread_elements[index]);
+    }
+    vic3::compute::TestResetSortRecorder();
+    constexpr std::size_t kSortThreads = 8;
+    constexpr std::uint64_t kCallsPerThread = 64;
+    vic3::compute::TestRunSortHookThreads(
+        thread_pointers.data(), thread_pointers.data() + thread_pointers.size(),
+        kSortThreads, kCallsPerThread,
+        reinterpret_cast<const void*>(static_cast<void*>(&TestSortHookTarget)));
+    Expect(vic3::compute::TestGetSortSnapshot().calls ==
+               kSortThreads * kCallsPerThread,
+           "simulation sort telemetry aggregates thread-local counters");
+    Expect(vic3::compute::TestGetSortSnapshot().calls ==
+               kSortThreads * kCallsPerThread,
+           "simulation sort telemetry does not double count local batches");
 }
 
 void TestSimulationSortScaling() {

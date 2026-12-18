@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 namespace vic3::compute {
@@ -28,6 +29,7 @@ constexpr std::size_t kRadixMinimumElements = 512;
 constexpr std::size_t kLargeSortedElements = 65536;
 constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
 constexpr std::size_t kMaximumRadixPasses = 3;
+constexpr std::size_t kTelemetrySyncCalls = 1024;
 constexpr std::array<std::uint8_t, 16> kSortFunctionPrefix{{
     0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
     0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48,
@@ -55,8 +57,39 @@ struct State {
     std::atomic<std::uint64_t> large_calls{0};
 };
 
+struct ThreadTelemetry {
+    std::uint64_t calls = 0;
+    std::uint64_t elements = 0;
+    std::uint64_t small_calls = 0;
+    std::uint64_t medium_calls = 0;
+    std::uint64_t large_calls = 0;
+
+    ~ThreadTelemetry();
+};
+
 State g_state{};
 vic3::hook::FunctionHookManager g_hook;
+
+void FlushThreadTelemetry(ThreadTelemetry& telemetry) {
+    if (telemetry.calls == 0) {
+        return;
+    }
+    g_state.calls.fetch_add(telemetry.calls, std::memory_order_relaxed);
+    g_state.elements.fetch_add(telemetry.elements, std::memory_order_relaxed);
+    g_state.small_calls.fetch_add(telemetry.small_calls,
+                                  std::memory_order_relaxed);
+    g_state.medium_calls.fetch_add(telemetry.medium_calls,
+                                   std::memory_order_relaxed);
+    g_state.large_calls.fetch_add(telemetry.large_calls,
+                                  std::memory_order_relaxed);
+    telemetry = {};
+}
+
+ThreadTelemetry::~ThreadTelemetry() {
+    FlushThreadTelemetry(*this);
+}
+
+thread_local ThreadTelemetry g_thread_telemetry;
 thread_local std::vector<void*> g_temporary;
 thread_local std::vector<std::uint32_t> g_temporary_keys;
 thread_local std::vector<std::uint32_t> g_sorted_keys;
@@ -186,14 +219,20 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
         eligible &&
         required_bytes <= g_workspace_budget.load(std::memory_order_relaxed);
     if (g_state.config.telemetry_enabled) {
-        g_state.calls.fetch_add(1, std::memory_order_relaxed);
+        if (g_thread_telemetry.calls >= kTelemetrySyncCalls) {
+            FlushThreadTelemetry(g_thread_telemetry);
+        }
+        ++g_thread_telemetry.calls;
         if (flag && valid_layout) {
             auto& bucket = count < kRadixMinimumElements
-                ? g_state.small_calls
+                ? g_thread_telemetry.small_calls
                 : (count < kLargeSortedElements
-                       ? g_state.medium_calls
-                       : g_state.large_calls);
-            bucket.fetch_add(1, std::memory_order_relaxed);
+                       ? g_thread_telemetry.medium_calls
+                       : g_thread_telemetry.large_calls);
+            ++bucket;
+            if (can_optimize) {
+                g_thread_telemetry.elements += count;
+            }
         }
         if (!can_optimize) {
             g_state.fallbacks.fetch_add(1, std::memory_order_relaxed);
@@ -207,9 +246,6 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
             return end;
         }
         return g_state.original(begin, end, count, capacity, flag);
-    }
-    if (g_state.config.telemetry_enabled) {
-        g_state.elements.fetch_add(count, std::memory_order_relaxed);
     }
     SortPointers(begin, end);
     return end;
@@ -313,6 +349,7 @@ SortStatus GetSortStatus() {
 }
 
 SortSnapshot GetSortSnapshot() {
+    TestFlushSortThreadTelemetry();
     return SortSnapshot{
         g_state.calls.load(std::memory_order_relaxed),
         g_state.elements.load(std::memory_order_relaxed),
@@ -341,6 +378,7 @@ void TestSetSortTelemetry(bool enabled) {
 }
 
 void TestResetSortRecorder() {
+    g_thread_telemetry = {};
     g_state.calls.store(0, std::memory_order_relaxed);
     g_state.elements.store(0, std::memory_order_relaxed);
     g_state.fallbacks.store(0, std::memory_order_relaxed);
@@ -348,6 +386,32 @@ void TestResetSortRecorder() {
     g_state.small_calls.store(0, std::memory_order_relaxed);
     g_state.medium_calls.store(0, std::memory_order_relaxed);
     g_state.large_calls.store(0, std::memory_order_relaxed);
+}
+
+void TestRunSortHookThreads(void** begin, void** end, std::size_t thread_count,
+                            std::uint64_t calls_per_thread,
+                            const void* original) {
+    g_state.original = reinterpret_cast<SortPointersFn>(
+        const_cast<void*>(original));
+    std::vector<std::thread> threads;
+    threads.reserve(thread_count);
+    for (std::size_t index = 0; index < thread_count; ++index) {
+        threads.emplace_back([begin, end, calls_per_thread, original] {
+            const auto count = static_cast<std::uint64_t>(end - begin);
+            for (std::uint64_t call = 0; call < calls_per_thread; ++call) {
+                HookSort(begin, end, count, count, true);
+            }
+            TestFlushSortThreadTelemetry();
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    g_state.original = nullptr;
+}
+
+void TestFlushSortThreadTelemetry() {
+    FlushThreadTelemetry(g_thread_telemetry);
 }
 
 void TestResetSortWorkspace() {

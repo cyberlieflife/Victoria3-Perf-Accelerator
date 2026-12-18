@@ -56,6 +56,12 @@ void TestResetSortRecorder();
 
 SortSnapshot TestGetSortSnapshot();
 
+void TestRunSortHookThreads(void** begin, void** end, std::size_t thread_count,
+                            std::uint64_t calls_per_thread,
+                            const void* original);
+
+void TestFlushSortThreadTelemetry();
+
 SortTestSnapshot TestGetSortTestSnapshot();
 
 void TestResetSortTestRecorder();
