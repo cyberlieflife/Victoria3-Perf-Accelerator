@@ -12,30 +12,10 @@ PATCHED_FILES = (DEFAULT_STRATEGIES, DIPLOMATIC_STRATEGIES)
 
 
 def optimize(source: bytes) -> bytes:
-    # Match the complete country scope, including indentation, to exclude other scopes.
-    original = (
-        b"\t\t\t\tscope:target_country = {\n"
-        b"\t\t\t\t\tany_scope_state = {\n"
-        b"\t\t\t\t\t\tOR = {\n"
-        b"\t\t\t\t\t\t\tstate_region = s:STATE_AMHARA\n"
-        b"\t\t\t\t\t\t\tstate_region = s:STATE_GONDER\n"
-        b"\t\t\t\t\t\t}\n"
-        b"\t\t\t\t\t}\n"
-        b"\t\t\t\t}\n"
-    )
-    replacement = (
-        b"\t\t\t\tscope:target_country = {\n"
-        b"\t\t\t\t\tOR = {\n"
-        b"\t\t\t\t\t\thas_state_in_state_region = STATE_AMHARA\n"
-        b"\t\t\t\t\t\thas_state_in_state_region = STATE_GONDER\n"
-        b"\t\t\t\t\t}\n"
-        b"\t\t\t\t}\n"
-    )
-    head, start, rest = source.partition(b"\nai_strategy_unify_ethiopia = {\n")
-    strategy, end, tail = rest.partition(b"\nai_strategy_unify_china = {\n")
-    if not start or not end or strategy.count(original) != 3:
-        raise ValueError("Unexpected Ethiopian strategy layout")
-    return head + start + strategy.replace(original, replacement) + end + tail
+    optimized, converted = optimize_region_checks(source)
+    if not converted:
+        raise ValueError("No fixed region checks were found")
+    return optimized
 
 
 def optimize_region_checks(source: bytes) -> tuple[bytes, list[int]]:
@@ -126,7 +106,11 @@ def main() -> None:
     if branch.strip() != "release/1.15.3":
         parser.error("Expected Victoria 3 release/1.15.3")
     game = args.game_root / "game"
-    result = optimize((game / DIPLOMATIC_STRATEGIES).read_bytes())
+    result, diplomatic_lines = optimize_region_checks(
+        (game / DIPLOMATIC_STRATEGIES).read_bytes()
+    )
+    if not diplomatic_lines:
+        raise ValueError("No diplomatic region checks were converted")
     default_result, converted_lines = optimize_region_checks(
         (game / DEFAULT_STRATEGIES).read_bytes()
     )
@@ -160,9 +144,14 @@ def main() -> None:
         "V3PA AI Compute Optimizer report",
         f"game_branch={branch.strip()}",
         f"default_strategy_replacements={len(converted_lines)}",
-        "diplomatic_strategy_replacements=3",
-        "total_replacements=" + str(len(converted_lines) + 3),
+        f"diplomatic_strategy_replacements={len(diplomatic_lines)}",
+        "total_replacements=" + str(
+            len(converted_lines) + len(diplomatic_lines)
+        ),
         "default_strategy_lines=" + ",".join(str(line) for line in converted_lines),
+        "diplomatic_strategy_lines=" + ",".join(
+            str(line) for line in diplomatic_lines
+        ),
         "",
         "patched files:",
         *(str(path) for path in PATCHED_FILES),
