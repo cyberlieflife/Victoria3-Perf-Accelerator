@@ -25,6 +25,12 @@ struct SortSnapshot {
     std::uint64_t large_calls = 0;
 };
 
+struct SortTestSnapshot {
+    std::uint64_t passes = 0;
+    std::uint64_t pass_calls = 0;
+    std::uint64_t changed_bits = 0;
+};
+
 SortStatus InitializeSort(const SortConfig& config);
 
 SortStatus GetSortStatus();
@@ -44,6 +50,10 @@ void TestSetSortWorkspaceBudget(std::size_t bytes);
 void TestResetSortRecorder();
 
 SortSnapshot TestGetSortSnapshot();
+
+SortTestSnapshot TestGetSortTestSnapshot();
+
+void TestResetSortTestRecorder();
 
 void TestResetSortWorkspace();
 

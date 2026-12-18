@@ -477,6 +477,30 @@ void TestSimulationSort() {
            "simulation sort accepts keys that need two passes");
     Expect(pointers == two_pass_expected,
            "simulation sort orders keys across two 11-bit segments");
+    vic3::compute::TestResetSortTestRecorder();
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(
+            index % 6) << 8;
+    }
+    pointers.clear();
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    std::vector<void*> high_segment_expected = pointers;
+    std::stable_sort(high_segment_expected.begin(), high_segment_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts keys with empty low segments");
+    Expect(pointers == high_segment_expected,
+           "simulation sort orders keys with empty low segments");
+    const auto active_segments = vic3::compute::TestGetSortTestSnapshot();
+    Expect(active_segments.passes == 1 && active_segments.pass_calls == 1,
+           "simulation sort skips radix passes for unchanged low segments");
     vic3::compute::TestResetSortRecorder();
     Expect(vic3::compute::TestRunSortHook(
                pointers.data(), pointers.data() + pointers.size(), pointers.size(),

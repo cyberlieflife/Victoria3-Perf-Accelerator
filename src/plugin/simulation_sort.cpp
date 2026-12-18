@@ -41,6 +41,9 @@ struct State {
     SortStatus status{};
     void* target = nullptr;
     SortPointersFn original = nullptr;
+    std::uint64_t radix_passes = 0;
+    std::uint64_t radix_calls = 0;
+    std::uint64_t changed_bits = 0;
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> elements{0};
     std::atomic<std::uint64_t> fallbacks{0};
@@ -97,11 +100,16 @@ void SortPointers(void** begin, void** end) {
     if (changed_bits == 0) {
         return;
     }
-    std::size_t passes = 1;
-    while (passes < kMaximumRadixPasses &&
-           (changed_bits >> (passes * kSegmentBits)) != 0) {
-        ++passes;
+    std::array<std::size_t, kMaximumRadixPasses> active_segments{};
+    std::size_t passes = 0;
+    for (std::size_t segment = 0; segment < kMaximumRadixPasses; ++segment) {
+        if ((changed_bits >> (segment * kSegmentBits)) != 0) {
+            active_segments[passes++] = segment;
+        }
     }
+    g_state.radix_passes = passes;
+    ++g_state.radix_calls;
+    g_state.changed_bits = changed_bits;
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
@@ -111,7 +119,7 @@ void SortPointers(void** begin, void** end) {
     std::uint32_t* destination_keys = g_temporary_keys.data();
     for (std::size_t pass = 0; pass < passes; ++pass) {
         g_segment_offsets.fill(0);
-        const std::size_t shift = pass * kSegmentBits;
+        const std::size_t shift = active_segments[pass] * kSegmentBits;
         for (std::size_t index = 0; index < count; ++index) {
             const std::size_t segment =
                 (source_keys[index] >> shift) & kSegmentMask;
@@ -325,6 +333,17 @@ void TestResetSortWorkspace() {
 
 SortSnapshot TestGetSortSnapshot() {
     return GetSortSnapshot();
+}
+
+SortTestSnapshot TestGetSortTestSnapshot() {
+    return SortTestSnapshot{
+        g_state.radix_passes, g_state.radix_calls, g_state.changed_bits};
+}
+
+void TestResetSortTestRecorder() {
+    g_state.radix_passes = 0;
+    g_state.radix_calls = 0;
+    g_state.changed_bits = 0;
 }
 
 }  // namespace vic3::compute
