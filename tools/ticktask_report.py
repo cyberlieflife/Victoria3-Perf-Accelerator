@@ -249,6 +249,64 @@ def hotspots(path: Path, top: int) -> int:
         )
     return 0
 
+def compare_compute(
+    baseline: Path,
+    candidate: Path,
+    compute_dump: Path,
+) -> int:
+    before, old = simulation_sample(baseline)
+    after, new = simulation_sample(candidate)
+    if not before or before != after:
+        print("Incomparable samples: empty export or different per-frame task calls.")
+        return 1
+
+    compute: dict[str, tuple[int, int]] = {}
+    with compute_dump.open("r", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            compute[row["task"]] = (
+                int(row["calls"]),
+                int(row["total_ns"]),
+            )
+
+    print("task\tbaseline_ms\tcandidate_ms\tdelta_ms\thook_calls\thook_ms")
+    for task in sorted(old, key=old.get, reverse=True):
+        calls, nanoseconds = compute.get(task, (0, 0))
+        print(
+            f"{task}\t{old[task]}\t{new[task]}\t{new[task] - old[task]:+d}"
+            f"\t{calls}\t{nanoseconds / 1_000_000:.3f}"
+        )
+    return 0
+
+
+def frame_summary(path: Path, top: int) -> int:
+    totals: dict[str, int] = defaultdict(int)
+    locks: dict[str, int] = defaultdict(int)
+    tasks_per_frame: dict[str, int] = defaultdict(int)
+    with path.open("r", encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            frame = row["frame"]
+            totals[frame] += int(row["milliseconds"])
+            locks[frame] += int(row["longest_lock"])
+            tasks_per_frame[frame] += 1
+
+    ordered = sorted(totals.values())
+    if not ordered:
+        print("frames=0 ticktask_ms=0 median=0 p95=0 p99=0 max=0")
+        return 0
+    total = sum(ordered)
+    print(
+        f"frames={len(ordered)} ticktask_ms={total} "
+        f"median={percentile(ordered, 0.5)} p95={percentile(ordered, 0.95)} "
+        f"p99={percentile(ordered, 0.99)} max={max(ordered)}"
+    )
+    print("frame\tms\tlock_ms\ttasks")
+    for frame, milliseconds in sorted(
+        ((frame, milliseconds) for frame, milliseconds in totals.items()),
+        key=lambda item: (-item[1], item[0]),
+    )[:top]:
+        print(f"{frame}\t{milliseconds}\t{locks[frame]}\t{tasks_per_frame[frame]}")
+    return 0
+
 
 def simulation_sample(path: Path):
     # Keep the frame identity so a missing weekly update cannot look like a speedup.
@@ -280,15 +338,23 @@ def main() -> int:
     parser.add_argument("--compare", type=Path)
     parser.add_argument("--compare-simulation", type=Path,
                         help="Compare task times only for matching frame IDs and call counts")
+    parser.add_argument("--compute-dump", type=Path,
+                        help="Attach plugin hook calls and nanoseconds to a simulation comparison")
     parser.add_argument("--top", type=int, default=20)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--conflicts", action="store_true")
     parser.add_argument("--hotspots", action="store_true")
+    parser.add_argument("--frames", action="store_true",
+                        help="Rank frames by cumulative task time")
     parser.add_argument("--max-lock-share", type=float, default=95.0)
     parser.add_argument("--max-task-share", type=float, default=20.0)
     parser.add_argument("--max-pair-frames", type=int, default=400)
     parser.add_argument("--minimum-ms", type=int, default=1)
     args = parser.parse_args()
+    if args.compute_dump is not None:
+        if args.compare_simulation is None:
+            parser.error("--compute-dump requires --compare-simulation")
+        return compare_compute(args.csv, args.compare_simulation, args.compute_dump)
     if args.compare_simulation is not None:
         return compare_simulation(args.csv, args.compare_simulation)
     if args.compare is not None:
@@ -305,6 +371,8 @@ def main() -> int:
         return conflict_pairs(args.csv, max(1, args.top), max(0, args.minimum_ms))
     if args.hotspots:
         return hotspots(args.csv, max(1, args.top))
+    if args.frames:
+        return frame_summary(args.csv, max(1, args.top))
     return summarize(args.csv, max(1, args.top))
 
 
