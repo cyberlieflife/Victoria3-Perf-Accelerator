@@ -695,6 +695,24 @@ void TestSimulationSort() {
     Expect(full_pass_state.passes == 3 &&
                full_pass_state.final_copies == 0,
            "simulation sort writes the final pass back to the source array");
+    vic3::compute::TestResetSortWorkspace();
+    const auto empty_second_scratch_capacity =
+        vic3::compute::TestSortSecondScratchCapacity();
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key =
+            static_cast<std::uint32_t>(index % 2 == 0 ? 1u : 0x801u);
+    }
+    pointers.clear();
+    pointers.reserve(elements.size());
+    for (auto& element : elements) {
+        pointers.push_back(&element);
+    }
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               pointers.data(), pointers.data() + pointers.size()),
+           "simulation sort accepts two-pass input");
+    Expect(empty_second_scratch_capacity == 0 &&
+               vic3::compute::TestSortSecondScratchCapacity() == 0,
+           "simulation sort avoids the second scratch buffer for two passes");
     for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(index * 31);
     }
