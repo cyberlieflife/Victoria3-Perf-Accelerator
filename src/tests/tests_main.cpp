@@ -575,6 +575,9 @@ void TestSimulationSort() {
     };
     static_assert(offsetof(Element, key) == 0x18);
     vic3::compute::TestResetSortWorkspace();
+    Expect(vic3::compute::TestSortWorkspaceWithinCapacity(
+               512),
+           "simulation sort does not reserve the maximum workspace at startup");
     constexpr std::size_t kHookElements = 512;
     std::vector<Element> elements(kHookElements);
     for (std::size_t index = 0; index < elements.size(); ++index) {
