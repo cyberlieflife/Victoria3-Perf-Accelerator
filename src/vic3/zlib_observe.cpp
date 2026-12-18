@@ -97,6 +97,7 @@ std::atomic<int> g_first_strategy{INT_MAX};
 #ifdef VIC3_PERF_TESTING
 void* g_hook_target_init2 = nullptr;
 void* g_hook_target_deflate = nullptr;
+void* g_hook_target_reset = nullptr;
 void* g_hook_target_end = nullptr;
 void* g_hook_target_inflate_init2 = nullptr;
 void* g_hook_target_inflate = nullptr;
@@ -405,6 +406,43 @@ bool TestDecompressionRoundTrip(const std::uint8_t* data, std::size_t size,
     reinterpret_cast<InflateEndFn>(g_hook_target_inflate_end)(&stream);
     return status == Z_STREAM_END;
 }
+
+bool TestDeflateResetRoundTrip(std::uint8_t* data, std::size_t size,
+                               std::uint8_t* compressed,
+                               std::size_t capacity,
+                               std::size_t* compressed_size) {
+    if (data == nullptr || compressed == nullptr || capacity == 0 ||
+        compressed_size == nullptr || g_original_init2 == nullptr ||
+        g_original_deflate == nullptr || g_original_end == nullptr) {
+        return false;
+    }
+    GameStream stream{};
+    if (reinterpret_cast<DeflateInit2Fn>(g_hook_target_init2)(
+            &stream, 1, Z_DEFLATED, 15, 8, Z_DEFAULT_STRATEGY,
+            "1.2.11", 0x58) != Z_OK) {
+        return false;
+    }
+    const auto run = [&]() {
+        stream.next_in = data;
+        stream.avail_in = static_cast<std::uint32_t>(size);
+        stream.next_out = compressed;
+        stream.avail_out = static_cast<std::uint32_t>(capacity);
+        int status = Z_OK;
+        while (status == Z_OK) {
+            status = reinterpret_cast<DeflateFn>(g_hook_target_deflate)(
+                &stream, Z_FINISH);
+        }
+        *compressed_size = stream.total_out;
+        return status == Z_STREAM_END;
+    };
+    const bool first = run();
+    const bool reset = g_hook_target_reset != nullptr &&
+        reinterpret_cast<DeflateResetFn>(g_hook_target_reset)(&stream) ==
+            Z_OK;
+    const bool second = reset && run();
+    reinterpret_cast<DeflateEndFn>(g_hook_target_end)(&stream);
+    return first && second;
+}
 #endif
 
 ObserveStatus StartBridge(const void* image, const Config& config) {
@@ -446,6 +484,7 @@ ObserveStatus StartBridge(const void* image, const Config& config) {
 #ifdef VIC3_PERF_TESTING
     g_hook_target_init2 = const_cast<std::uint8_t*>(base) + init2->rvas.front();
     g_hook_target_deflate = const_cast<std::uint8_t*>(base) + deflate->rvas.front();
+    g_hook_target_reset = const_cast<std::uint8_t*>(base) + reset->rvas.front();
     g_hook_target_end = const_cast<std::uint8_t*>(base) + end->rvas.front();
     g_hook_target_inflate_init2 =
         const_cast<std::uint8_t*>(base) + inflate_init2->rvas.front();

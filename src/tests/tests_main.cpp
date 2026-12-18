@@ -1015,6 +1015,17 @@ void TestVictoriaZlibBridge() {
     Expect(snapshot.native_deflate_calls >= 1,
            "canary routes repeated stream calls through the bridge");
     Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");
+    std::vector<std::uint8_t> reset_compressed(data.size() * 2 + 1024);
+    std::size_t reset_size = 0;
+    Expect(vic3::zlib::TestDeflateResetRoundTrip(
+               data.data(), data.size(), reset_compressed.data(),
+               reset_compressed.size(), &reset_size),
+           "Victoria 3 zlib reset keeps the thread-local stream reusable");
+    const auto reset_snapshot = vic3::zlib::GetObserveSnapshot();
+    Expect(reset_snapshot.native_reset_calls == 1,
+           "Victoria 3 zlib reset routes through the native adapter");
+    Expect(reset_snapshot.native_end_calls == 2,
+           "Victoria 3 zlib releases both reset streams");
     Expect(vic3::zlib::TestDecompressionRoundTrip(compressed.data(),
                                                   compressed.size(), &decoded),
            "Victoria 3 zlib canary decodes through the read bridge");

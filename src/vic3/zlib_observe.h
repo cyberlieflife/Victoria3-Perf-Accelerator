@@ -14,6 +14,10 @@ bool TestCompressionRoundTrip(std::uint8_t* data, std::size_t size,
                               std::size_t* compressed_size);
 bool TestDecompressionRoundTrip(const std::uint8_t* data, std::size_t size,
                                 std::vector<std::uint8_t>* decoded);
+bool TestDeflateResetRoundTrip(std::uint8_t* data, std::size_t size,
+                               std::uint8_t* compressed,
+                               std::size_t capacity,
+                               std::size_t* compressed_size);
 #endif
 
 enum class Mode : std::uint32_t {
