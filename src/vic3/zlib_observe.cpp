@@ -61,6 +61,8 @@ bool g_bridge_deflate = true;
 bool g_bridge_inflate = true;
 std::mutex g_native_streams_mutex;
 std::unordered_map<void*, std::shared_ptr<NativeAdapter>> g_native_streams;
+thread_local void* g_cached_stream = nullptr;
+thread_local std::weak_ptr<NativeAdapter> g_cached_adapter;
 DeflateInit2Fn g_original_init2 = nullptr;
 DeflateFn g_original_deflate = nullptr;
 DeflateResetFn g_original_reset = nullptr;
@@ -126,6 +128,8 @@ void SyncNativeToGame(const zng_stream& native, GameStream& game) {
 }
 
 void RegisterNativeStream(void* game_stream, std::shared_ptr<NativeAdapter> adapter) {
+    g_cached_stream = game_stream;
+    g_cached_adapter = adapter;
     std::lock_guard lock(g_native_streams_mutex);
     g_native_streams[game_stream] = std::move(adapter);
 }
@@ -134,14 +138,28 @@ std::shared_ptr<NativeAdapter> FindNativeStream(void* game_stream) {
     if (game_stream == nullptr) {
         return nullptr;
     }
+    if (game_stream == g_cached_stream) {
+        if (auto adapter = g_cached_adapter.lock()) {
+            return adapter;
+        }
+    }
     std::lock_guard lock(g_native_streams_mutex);
     const auto iterator = g_native_streams.find(game_stream);
-    return iterator == g_native_streams.end() ? nullptr : iterator->second;
+    if (iterator == g_native_streams.end()) {
+        return nullptr;
+    }
+    g_cached_stream = game_stream;
+    g_cached_adapter = iterator->second;
+    return iterator->second;
 }
 
 std::shared_ptr<NativeAdapter> TakeNativeStream(void* game_stream) {
     if (game_stream == nullptr) {
         return nullptr;
+    }
+    if (game_stream == g_cached_stream) {
+        g_cached_stream = nullptr;
+        g_cached_adapter.reset();
     }
     std::lock_guard lock(g_native_streams_mutex);
     const auto iterator = g_native_streams.find(game_stream);

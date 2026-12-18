@@ -1012,6 +1012,8 @@ void TestVictoriaZlibBridge() {
     Expect(decoded == data, "Victoria 3 canary stream preserves plaintext");
     const auto snapshot = vic3::zlib::GetObserveSnapshot();
     Expect(snapshot.native_init_calls == 1, "canary counts the compressed stream");
+    Expect(snapshot.native_deflate_calls >= 1,
+           "canary routes repeated stream calls through the bridge");
     Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");
     Expect(vic3::zlib::TestDecompressionRoundTrip(compressed.data(),
                                                   compressed.size(), &decoded),
