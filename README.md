@@ -47,7 +47,7 @@ This table prevents microbenchmarks and offline tests from being presented as a 
 
 1. **Validated stable pointer sort replacement**
    - **Victoria 3 limitation**: the native pointer sorter uses a 32-element insertion and merge path. Large political, economic, or AI containers can reorder the same pointer ranges repeatedly during simulation updates.
-   - **Implementation**: replaces the validated sorter at RVA `0x1079DC0` with a stable LSD radix path. A chain scan stages 32-bit keys, skips ordered input, skips unchanged radix segments, and processes only the active 11-bit segments. The final pass carries pointers without staging a key array because no later pass reads it. Arrays below 512 elements, non-contiguous layouts, failed prefix checks, and calls over the workspace budget use the original engine function.
+   - **Implementation**: replaces the validated sorter at RVA `0x1079DC0` with a stable LSD radix path. A chain scan stages 32-bit keys, skips ordered input, skips unchanged radix segments, and processes only the active 11-bit segments. The final pass carries pointers without staging a key array because no later pass reads it. A reusable third pointer buffer lets a full three-pass sort finish without a final copy. Arrays below 512 elements, non-contiguous layouts, failed prefix checks, and calls over the workspace budget use the original engine function.
    - **Verification**: differential tests compare the result with `std::stable_sort`. The benchmark covers duplicate-heavy, low-bit, random 32-bit, and engine-sized distributions. The offline crossover is 512 elements; the 256-element and smaller engine path remains in place.
 
 2. **Seven-task simulation timing**
@@ -343,6 +343,7 @@ D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --compute-
 |---|---|---:|---|
 | Radix crossover, duplicate-heavy | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
 | Radix crossover, random 32-bit | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
+| Three-buffer random 32-bit | 16,384 pointers | 167.0 µs vs 253.6 µs without the third buffer | Supports the full-pass path |
 | Engine-sized sorter | 32–512 pointers | Native path retained below 512 | Documents the fallback boundary |
 | zlib repetitive level 1 | Captured from the repository test suite | 311.6 MiB/s vs 217.8 MiB/s native | Compression-only evidence |
 | zlib mixed level 1 | Captured from the repository test suite | 95.3 MiB/s vs 44.2 MiB/s native | Compression-only evidence |
