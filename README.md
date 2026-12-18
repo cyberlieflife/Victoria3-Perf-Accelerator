@@ -53,19 +53,19 @@ ship as a separate mod.
   sequential-read hint only when a lossless ANSI-to-Unicode conversion is possible.
 - Cached directory enumerations keep only the metadata and `MAX_PATH` names needed for
   replay, avoiding the two fixed long-name arrays carried by every `WIN32_FIND_DATAW`.
-- An opt-in internal stable pointer-sort hook is validated against the Victoria 3
-  1.15.3 sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays
-  of at least 512 elements and falls back to the original function for every other
-  case. Smaller arrays stay on the engine's 32-element insertion and merge path,
-  which wins through 256 elements in the offline comparison.
+- An internal stable pointer-sort hook is validated against the Victoria 3 1.15.3
+  sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays of at
+  least 512 elements and falls back to the original function for every other case.
+  Smaller arrays stay on the engine's 32-element insertion and merge path, which wins
+  through 256 elements in the offline comparison.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
   with the original zlib 1.2.11. On machines with a local Victoria 3 save, the test
   also decodes its real `gamestate` and verifies a complete zlib-ng round trip.
 
-Engine-internal patches remain opt-in and fail closed. Victoria 3 functions must be
-resolved and validated independently before they can be used safely.
+Engine-internal patches remain fail closed. Victoria 3 functions must be resolved and
+validated independently before they can be used safely.
 
 ## Build
 
@@ -119,10 +119,11 @@ atomic counters for critical-section entries and thread yields. The zlib-ng path
 accepts validated zlib 1.2.11 decompression streams. `bridge_deflate` and
 `bridge_inflate` limit the canary bridge by direction.
 
-`[simulation] stable_sort = 1` enables the default-off stable pointer-sort experiment.
+`[simulation] stable_sort = 1` enables the stable pointer-sort replacement.
 `[simulation] compute_timing = 1` records the validated simulation task timings without
 changing their results. `tools\ticktask_report.py --compute-dump` joins the task timing
 CSV with the plugin dump and reports calls, accumulated hook time, and the longest call.
+Set `stable_sort = 0` to keep the original sorter.
 
 `[process] critical_section_spin_count` controls the initialization-time spin budget.
 The default is `8192`; `0` preserves the Windows default.
@@ -215,7 +216,7 @@ checks with direct state-region lookups in `00_default_strategy.txt` and
 throttling control, ANSI file API coverage, startup metadata caching, and the
 direction-selectable zlib-ng canary bridge remain supporting changes. Compacting
 directory cache entries reduces loading-window memory pressure. The stable pointer sort
-stays opt-in because its scaling benchmark is mixed across array sizes.
+uses the engine sorter below 512 elements and the faster radix path above that boundary.
 The repository does not publish a simulation-speed multiplier without a
 controlled OFF/ON run on the same save, game speed, and hardware.
 

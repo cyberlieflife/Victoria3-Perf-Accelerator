@@ -341,7 +341,7 @@ void InitializePlugin() {
 
     vic3::compute::SortConfig sort_config{};
     sort_config.enabled =
-        ProfileBool(ini_path, L"simulation", L"stable_sort", false);
+        ProfileBool(ini_path, L"simulation", L"stable_sort", true);
     const auto sort_status = vic3::compute::InitializeSort(sort_config);
     vic3::logging::WriteFormat(
         "INFO", "simulation sort=%u supported=%u initialized=%u installed=%u",
