@@ -56,7 +56,8 @@ ship as a separate mod.
 - An opt-in internal stable pointer-sort hook is validated against the Victoria 3
   1.15.3 sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays
   of at least 512 elements and falls back to the original function for every other
-  case.
+  case. Smaller arrays stay on the engine's 32-element insertion and merge path,
+  which wins through 256 elements in the offline comparison.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete
   `version.dll` export set. Compression tests generate zlib-ng streams and verify them
