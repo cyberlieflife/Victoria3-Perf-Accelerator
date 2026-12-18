@@ -441,6 +441,7 @@ void TestSimulationSort() {
                                      sizeof(right_key));
                          return left_key < right_key;
                      });
+    vic3::compute::TestSetSortTelemetry(true);
     Expect(vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),
            "simulation sort accepts a contiguous pointer array");
@@ -576,6 +577,15 @@ void TestSimulationSort() {
     vic3::compute::TestResetSortRecorder();
     Expect(vic3::compute::TestGetSortSnapshot().calls == 0,
            "simulation sort snapshot starts empty");
+    vic3::compute::TestSetSortTelemetry(false);
+    Expect(vic3::compute::TestRunSortHook(
+               pointers.data(), pointers.data() + pointers.size(), pointers.size(),
+               pointers.size(), true, reinterpret_cast<const void*>(
+                   static_cast<void*>(&TestSortHookTarget))),
+           "simulation sort hook accepts disabled telemetry");
+    Expect(vic3::compute::TestGetSortSnapshot().calls == 0,
+           "simulation sort skips counters when telemetry is disabled");
+    vic3::compute::TestSetSortTelemetry(true);
 }
 
 void TestSimulationSortScaling() {

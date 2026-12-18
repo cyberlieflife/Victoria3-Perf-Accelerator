@@ -120,6 +120,7 @@ accepts validated zlib 1.2.11 decompression streams. `bridge_deflate` and
 `bridge_inflate` limit the canary bridge by direction.
 
 `[simulation] stable_sort = 1` enables the stable pointer-sort replacement.
+`stable_sort_telemetry = 1` enables per-call sort counters and telemetry exports.
 `[simulation] compute_timing = 1` records the validated simulation task timings without
 changing their results. `tools\ticktask_report.py --compute-dump` joins the task timing
 CSV with the plugin dump and reports calls, accumulated hook time, and the longest call.

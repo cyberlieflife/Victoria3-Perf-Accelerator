@@ -342,10 +342,14 @@ void InitializePlugin() {
     vic3::compute::SortConfig sort_config{};
     sort_config.enabled =
         ProfileBool(ini_path, L"simulation", L"stable_sort", true);
+    sort_config.telemetry_enabled =
+        ProfileBool(ini_path, L"simulation", L"stable_sort_telemetry", false);
     const auto sort_status = vic3::compute::InitializeSort(sort_config);
     vic3::logging::WriteFormat(
-        "INFO", "simulation sort=%u supported=%u initialized=%u installed=%u",
-        sort_config.enabled, sort_status.supported_build,
+        "INFO", "simulation sort=%u telemetry=%u supported=%u initialized=%u "
+                "installed=%u",
+        sort_config.enabled, sort_config.telemetry_enabled,
+        sort_status.supported_build,
         sort_status.initialized, sort_status.installed);
 
     const bool observe_sync =

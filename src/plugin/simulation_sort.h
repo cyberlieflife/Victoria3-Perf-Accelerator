@@ -7,6 +7,7 @@ namespace vic3::compute {
 
 struct SortConfig {
     bool enabled = false;
+    bool telemetry_enabled = false;
 };
 
 struct SortStatus {
@@ -46,6 +47,8 @@ bool StableSortPointersByOffset24Reference(void** begin, void** end);
 std::size_t SortWorkspaceBytesForElements(std::size_t count);
 
 void TestSetSortWorkspaceBudget(std::size_t bytes);
+
+void TestSetSortTelemetry(bool enabled);
 
 void TestResetSortRecorder();
 

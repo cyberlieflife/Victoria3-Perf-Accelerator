@@ -164,26 +164,35 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
         count <= kMaxSortedElements
             ? SortWorkspaceBytesForElements(static_cast<std::size_t>(count))
             : SIZE_MAX;
-    g_state.calls.fetch_add(1, std::memory_order_relaxed);
-    if (flag && valid_layout) {
-        auto& bucket = count < kRadixMinimumElements
-            ? g_state.small_calls
-            : (count < kLargeSortedElements
-                   ? g_state.medium_calls
-                   : g_state.large_calls);
-        bucket.fetch_add(1, std::memory_order_relaxed);
+    const bool can_optimize =
+        flag && count >= kRadixMinimumElements && valid_layout &&
+        required_bytes <= g_workspace_budget.load(std::memory_order_relaxed);
+    if (g_state.config.telemetry_enabled) {
+        g_state.calls.fetch_add(1, std::memory_order_relaxed);
+        if (flag && valid_layout) {
+            auto& bucket = count < kRadixMinimumElements
+                ? g_state.small_calls
+                : (count < kLargeSortedElements
+                       ? g_state.medium_calls
+                       : g_state.large_calls);
+            bucket.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (!can_optimize) {
+            g_state.fallbacks.fetch_add(1, std::memory_order_relaxed);
+        }
     }
-    if (!flag || count < kRadixMinimumElements ||
-        !valid_layout ||
-        required_bytes > g_workspace_budget.load(std::memory_order_relaxed)) {
-        g_state.fallbacks.fetch_add(1, std::memory_order_relaxed);
+    if (!can_optimize) {
         if (g_state.original == nullptr) {
-            g_state.failures.fetch_add(1, std::memory_order_relaxed);
+            if (g_state.config.telemetry_enabled) {
+                g_state.failures.fetch_add(1, std::memory_order_relaxed);
+            }
             return end;
         }
         return g_state.original(begin, end, count, capacity, flag);
     }
-    g_state.elements.fetch_add(count, std::memory_order_relaxed);
+    if (g_state.config.telemetry_enabled) {
+        g_state.elements.fetch_add(count, std::memory_order_relaxed);
+    }
     SortPointers(begin, end);
     return end;
 }
@@ -307,6 +316,10 @@ void ShutdownSort() {
 
 void TestSetSortWorkspaceBudget(std::size_t bytes) {
     g_workspace_budget.store(bytes, std::memory_order_relaxed);
+}
+
+void TestSetSortTelemetry(bool enabled) {
+    g_state.config.telemetry_enabled = enabled;
 }
 
 void TestResetSortRecorder() {
