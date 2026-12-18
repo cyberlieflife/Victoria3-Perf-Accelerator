@@ -68,15 +68,18 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
     struct Task {
         const char* name;
         unsigned entry;
+        unsigned expected_begin;
+        unsigned expected_end;
+        bool thunk;
     };
     constexpr Task tasks[] = {
-        {"RecalculateModifierNodes", 0x147E6E0},
-        {"UpdatePopGrowth", 0xE8B1F0},
-        {"UpdateEmployment", 0xDDE8E0},
-        {"ProcessEconomicMigration", 0x1590A00},
-        {"UpdateWorldMarket", 0x1050EC0},
-        {"PrepareNavyAIData", 0x16B0220},
-        {"UpdateAI", 0x165C4C0},
+        {"RecalculateModifierNodes", 0x147E6E0, 0x147E6E0, 0x147E885, false},
+        {"UpdatePopGrowth", 0xE8B1F0, 0xE8B1F0, 0xE8B230, true},
+        {"UpdateEmployment", 0xDDE8E0, 0xDDE8E0, 0xDDEB0B, false},
+        {"ProcessEconomicMigration", 0x1590A00, 0x1590A00, 0x1590A0A, false},
+        {"UpdateWorldMarket", 0x1050EC0, 0x1050EC0, 0x1050F02, false},
+        {"PrepareNavyAIData", 0x16B0220, 0x16B0220, 0x16B03C1, false},
+        {"UpdateAI", 0x165C4C0, 0x165C4C0, 0x165C657, false},
     };
     const auto* bytes = static_cast<const unsigned char*>(mapped);
     vic3::pe::SectionRange text{};
@@ -104,7 +107,18 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
         if (!vic3::pe::FindFunction(mapped, false, task.entry, function)) {
             std::printf("%s candidate_rva=0x%X function=thunk\n",
                         task.name, task.entry);
+            if (!task.thunk) {
+                return false;
+            }
             continue;
+        }
+        if (!task.thunk &&
+            (function.begin_rva != task.expected_begin ||
+             function.end_rva != task.expected_end)) {
+            std::printf("%s candidate_rva=0x%X unexpected=0x%X-0x%X\n",
+                        task.name, task.entry, function.begin_rva,
+                        function.end_rva);
+            return false;
         }
         std::printf("%s candidate_rva=0x%X begin=0x%X end=0x%X size=%u\n",
                     task.name, task.entry, function.begin_rva,

@@ -74,6 +74,8 @@ if errorlevel 1 exit /b 1
 echo [test] local Victoria 3 executable probe
 "%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib || exit /b 1
 if errorlevel 1 exit /b 1
+"%OUT%\vic3_probe.exe" --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --simulation || exit /b 1
+if errorlevel 1 exit /b 1
 
 echo [test] proxy host injection path
 del /Q "%OUT%\plugins\vic3_perf_accel.log" 2>nul
