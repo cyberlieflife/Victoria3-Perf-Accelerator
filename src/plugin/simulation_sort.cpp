@@ -176,7 +176,7 @@ void SortPointers(void** begin, void** end) {
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
-    if (passes > 1 &&
+    if (passes == kMaximumRadixPasses &&
         count > g_temporary_result.size()) {
         g_temporary_result.resize(count);
     }
@@ -406,6 +406,10 @@ bool TestSortWorkspaceWithinCapacity(std::size_t elements) {
         g_temporary_result.capacity() <= elements &&
         g_temporary_keys.capacity() <= elements &&
         g_sorted_keys.capacity() <= elements;
+}
+
+std::size_t TestSortSecondScratchCapacity() {
+    return g_temporary_result.capacity();
 }
 
 void TestResetSortRecorder() {

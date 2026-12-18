@@ -55,6 +55,8 @@ void TestSetSortTelemetry(bool enabled);
 
 bool TestSortWorkspaceWithinCapacity(std::size_t elements);
 
+std::size_t TestSortSecondScratchCapacity();
+
 void TestResetSortRecorder();
 
 SortSnapshot TestGetSortSnapshot();
