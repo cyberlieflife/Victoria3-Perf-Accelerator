@@ -29,6 +29,7 @@ struct SortSnapshot {
 struct SortTestSnapshot {
     std::uint64_t passes = 0;
     std::uint64_t pass_calls = 0;
+    std::uint64_t executed_passes = 0;
     std::uint64_t changed_bits = 0;
     std::uint64_t inversions = 0;
 };

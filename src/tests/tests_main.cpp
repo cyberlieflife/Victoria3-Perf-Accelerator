@@ -475,6 +475,7 @@ void TestSimulationSort() {
     for (std::size_t index = 1; index < elements.size(); index += 2) {
         two_pass_expected.push_back(&elements[index]);
     }
+    vic3::compute::TestResetSortTestRecorder();
     pointers.clear();
     pointers.reserve(elements.size());
     for (auto& element : elements) {
@@ -485,6 +486,10 @@ void TestSimulationSort() {
            "simulation sort accepts keys that need two passes");
     Expect(pointers == two_pass_expected,
            "simulation sort orders keys across two 11-bit segments");
+    const auto two_pass_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(two_pass_state.executed_passes == 2 &&
+               two_pass_state.pass_calls == 1,
+           "simulation sort skips key production after the final radix pass");
     vic3::compute::TestResetSortTestRecorder();
     for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(

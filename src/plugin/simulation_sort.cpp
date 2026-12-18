@@ -43,6 +43,7 @@ struct State {
     SortPointersFn original = nullptr;
     std::uint64_t radix_passes = 0;
     std::uint64_t radix_calls = 0;
+    std::uint64_t executed_passes = 0;
     std::uint64_t changed_bits = 0;
     std::uint64_t inversions = 0;
     std::atomic<std::uint64_t> calls{0};
@@ -116,8 +117,11 @@ void SortPointers(void** begin, void** end) {
             active_segments[passes++] = segment;
         }
     }
+    // The final pass has no later reader, so only prefix passes carry keys.
+    const std::size_t keyed_passes = passes - 1;
     g_state.radix_passes = passes;
     ++g_state.radix_calls;
+    g_state.executed_passes += passes;
     g_state.changed_bits = changed_bits;
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
@@ -147,10 +151,14 @@ void SortPointers(void** begin, void** end) {
             const std::size_t destination_index =
                 g_segment_offsets[segment]++;
             destination[destination_index] = value;
-            destination_keys[destination_index] = source_keys[index];
+            if (pass < keyed_passes) {
+                destination_keys[destination_index] = source_keys[index];
+            }
         }
         std::swap(source, destination);
-        std::swap(source_keys, destination_keys);
+        if (pass < keyed_passes) {
+            std::swap(source_keys, destination_keys);
+        }
     }
     if (source != begin) {
         std::copy(source, source + count, begin);
@@ -360,13 +368,14 @@ SortSnapshot TestGetSortSnapshot() {
 
 SortTestSnapshot TestGetSortTestSnapshot() {
     return SortTestSnapshot{
-        g_state.radix_passes, g_state.radix_calls, g_state.changed_bits,
-        g_state.inversions};
+        g_state.radix_passes, g_state.radix_calls,
+        g_state.executed_passes, g_state.changed_bits, g_state.inversions};
 }
 
 void TestResetSortTestRecorder() {
     g_state.radix_passes = 0;
     g_state.radix_calls = 0;
+    g_state.executed_passes = 0;
     g_state.changed_bits = 0;
     g_state.inversions = 0;
 }
