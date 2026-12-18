@@ -35,6 +35,7 @@ The shipped INI enables every independent performance path, including profiling 
 | Startup I/O | Attribute cache, miss cache, listing replay, sequential and large-fetch hints | Cache correctness, enumeration replay, API forwarding tests | Loading-window optimization |
 | Compression | zlib-ng bridge for validated level-1 deflate and inflate | Plaintext and Adler-32 parity against zlib 1.2.11; real-state round trip when present | Live save/load A/B pending |
 | Lock handoff | 8192-spin critical-section initialization budget | Hook tests and proxy-host counters | In-game A/B still pending |
+| Telemetry | Sort, startup I/O, lock, and yield counters batch in thread-local blocks before merging. | Multi-thread aggregation tests | Lower hot-path contention |
 
 This table prevents microbenchmarks and offline tests from being presented as a controlled simulation result. The official project does not publish an OFF/ON multiplier until the same save, speed, mod list, and hardware produce matching TickTask exports.
 
@@ -248,7 +249,7 @@ stable_sort = 1
 stable_sort_telemetry = 1
 ```
 
-`stable_sort = 0` keeps the native sorter. `compute_timing = 1` and `stable_sort_telemetry = 1` record measurements and add a small amount of hot-path work. These are enabled in the shipped profile as requested.
+`stable_sort = 0` keeps the native sorter. `compute_timing = 1` and `stable_sort_telemetry = 1` record measurements. Sort counters stay thread-local and merge in batches.
 
 ### Telemetry
 
@@ -257,7 +258,7 @@ stable_sort_telemetry = 1
 sync_counters = 1
 ```
 
-`sync_counters = 1` records critical-section entries and thread yields. Set it to `0` after collecting a diagnostic log to remove the counters from hot paths.
+`sync_counters = 1` records critical-section entries, thread yields, and startup I/O counters. These counters stay thread-local and merge in batches.
 
 ---
 

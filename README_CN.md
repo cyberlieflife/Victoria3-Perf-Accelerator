@@ -35,6 +35,7 @@
 | 启动 I/O | 属性缓存、目录 miss 缓存、目录回放、顺序读取和大批量枚举提示 | 缓存正确性、枚举回放、API 转发测试 | 启动阶段优化 |
 | 压缩 | 已校验 level-1 deflate 与兼容 inflate 流交给 zlib-ng | 与 zlib 1.2.11 的明文和 Adler-32 对照，本机存档往返 | 待实机存读档 A/B |
 | 临界区交接 | 新临界区使用 8192 次有界用户态自旋 | Hook 与代理宿主计数 | 待实机 A/B |
+| 遥测 | 排序、启动 I/O、临界区和线程让出计数在线程本地累计后批量合并 | 多线程聚合测试 | 降低热路径竞争 |
 
 上表用来区分离线证据、诊断功能和待验证收益。项目不会把微基准换算成游戏提速倍数；只有同存档、同速度、同 Mod 列表、同硬件下的匹配 TickTask 导出，才会作为模拟对照依据。
 
@@ -248,7 +249,7 @@ stable_sort = 1
 stable_sort_telemetry = 1
 ```
 
-`stable_sort = 0` 保留原版排序器。`compute_timing` 与 `stable_sort_telemetry` 会记录测量数据，并给热路径增加少量工作；发行配置按要求默认开启。
+`stable_sort = 0` 保留原版排序器。`compute_timing` 与 `stable_sort_telemetry` 会记录测量数据；排序计数先在线程本地累计，再批量合并。
 
 ### 遥测
 
@@ -257,7 +258,7 @@ stable_sort_telemetry = 1
 sync_counters = 1
 ```
 
-`sync_counters` 统计临界区进入与线程让出。完成诊断日志采集后可以设为 `0`，从热路径移除计数器。
+`sync_counters` 统计临界区进入、线程让出和启动 I/O 计数。这些计数先在线程本地累计，再批量合并。
 
 ---
 
