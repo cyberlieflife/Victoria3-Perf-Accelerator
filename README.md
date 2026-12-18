@@ -1,230 +1,365 @@
-# Victoria 3 Perf Accelerator
+# Victoria 3 Performance Accelerator `v0.2.0` (`1.15.3 x64`)
 
-Native Windows x64 performance acceleration for Victoria 3. Version `0.2.0` targets
-Victoria 3 1.15.x and keeps game and save files untouched; internal compute changes
-ship as a separate mod.
+**English** | [简体中文](README_CN.md)
 
-## Current Features
+[![Build & Test](https://img.shields.io/badge/Build%20%26%20Test-offline%20green-brightgreen)]()
+[![Victoria 3 Version](https://img.shields.io/badge/Victoria%203-Steam%201.15.3%20x64-blue)](#installation)
+[![Semantics](https://img.shields.io/badge/Semantics-bit--exact%20sort-orange)](#correctness-and-safety-verification)
+[![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
-- A transparent `version.dll` proxy loads `plugins\vic3_perf_accel.dll` only inside
-  `victoria3.exe` and forwards all 17 system `version.dll` exports.
-- A fail-closed plugin validates the host executable name and AMD64 PE image before
-  enabling any performance feature.
-- Startup file metadata caching reduces repeated `GetFileAttributesExW` probes inside
-  the game, user mod, and Steam Workshop roots.
-- Read-only `CreateFileW` calls receive `FILE_FLAG_SEQUENTIAL_SCAN` during the startup
-  window.
-- Repeated failed `FindFirstFileW` and `FindFirstFileExW` probes are cached without
-  retaining successful enumeration handles.
-- Complete `FindFirstFileW` and `FindFirstFileExW` traversals are replayed from an
-  in-memory directory index on repeated startup scans.
-- Directory listing writes reclaim expired entries only when the same query expires
-  or the cache reaches its entry budget.
-- Basic `FindFirstFileExW` queries use `FIND_FIRST_EX_LARGE_FETCH` during the startup
-  window.
-- The process requests a 1 ms timer period and disables Windows execution-speed
-  throttling.
-- Newly initialized engine critical sections receive a bounded 8192-spin
-  user-mode budget to absorb short lock handoffs before kernel waits.
-- Named normal and low-priority task threads receive separate P-core and E-core
-  placement on every SMT lane. Normal task workers use the P-core logic lanes after
-  the first, and low-priority workers are capped at `BELOW_NORMAL`.
-- Core-class affinity keeps normal task workers on the P-core mask and low-priority
-  workers on the E-core mask, while Windows retains freedom to schedule within each
-  class.
-- Scheduler totals report tracked task workers, cumulative CPU time, and average CPU
-  time per tracked worker.
-- Normal task affinity excludes the P-core lane reserved for the main thread, so worker
-  expansion cannot reclaim the simulation thread's lane through the class mask.
-- Each named task worker disables Windows execution-speed throttling for its own thread.
-- Optional single-lane affinity and normal-worker priority elevation are available for
-  controlled benchmark runs.
-- An opt-in compact task-group placement can keep sibling workers on the same
-  physical P core before rotating to the next core.
-- `vic3_probe.exe` reports the installed Victoria 3 build, engine branch, imports, and PE
-  identity without modifying the executable.
-- `vic3_probe.exe --zlib` resolves static zlib 1.2.11 compression and decompression
-  functions against
-  validated `.pdata` function boundaries.
-- An optional zlib bridge can route validated level `1` compression and decompression
-  streams through zlib-ng 2.3.3 without changing save formats. It remains disabled by
-  default until a live Victoria 3 save/load round trip is verified.
-- ANSI `GetFileAttributesA` and `CreateFileA` paths reuse the same startup caches and
-  sequential-read hint only when a lossless ANSI-to-Unicode conversion is possible.
-- Cached directory enumerations keep only the metadata and `MAX_PATH` names needed for
-  replay, avoiding the two fixed long-name arrays carried by every `WIN32_FIND_DATAW`.
-- An internal stable pointer-sort hook is validated against the Victoria 3 1.15.3
-  sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays of at
-  least 512 elements and falls back to the original function for every other case.
-  Smaller arrays stay on the engine's 32-element insertion and merge path, which wins
-  through 256 elements in the offline comparison.
-- Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
-  directory cache correctness, cached enumerations, telemetry, and the complete
-  `version.dll` export set. Compression tests generate zlib-ng streams and verify them
-  with the original zlib 1.2.11. On machines with a local Victoria 3 save, the test
-  also decodes its real `gamestate` and verifies a complete zlib-ng round trip.
+A native Windows x64 C++20 performance plugin for **Victoria 3 `1.15.3` (Windows x64 / Steam)**.
 
-Engine-internal patches remain fail closed. Victoria 3 functions must be resolved and
-validated independently before they can be used safely.
+This project follows the same native runtime direction as the HOI4, EU4, and Stellaris accelerators, but its current validated scope is narrower. It targets a measured engine sort boundary, repeated startup file queries, directory enumeration, task placement, execution-speed throttling, and the validated zlib compression boundary. It does not claim a game-speed multiplier that has not been measured.
 
-## Build
+The implementation keeps these constraints:
+
+- Does not modify any base-game or mod `.txt` script files.
+- Does not skip simulation ticks or simplify AI.
+- Does not change the save format, multiplayer checksum, or game rules.
+- Keeps every engine hook behind a known-build check and a function-body validation.
+- Falls back to the original engine function when an input shape or target check is outside the validated contract.
+- Keeps the optional AI optimizer as a separate generated mod, outside the runtime plugin.
+
+---
+
+## Runtime profile (`v0.2.0`)
+
+The shipped INI enables every independent performance path, including profiling counters that add a small amount of hot-path work. The CPU topology limits remain adaptive instead of hardcoded.
+
+| Subsystem | Active path | Validated evidence | Game-speed status |
+|---|---|---|---|
+| Simulation compute | Stable pointer sort with a three-pass 11-bit LSD radix for contiguous arrays of at least 512 elements | Differential sort tests up to 16,384 elements; native hook and range checks | Offline speedup only |
+| Simulation tasks | Timing for seven validated 1.15.3 task functions | Function-range locks, .pdata boundaries, automatic call-target report | Instrumentation, not a claimed speedup |
+| CPU placement | P/E task classes, reserved main P lane, normal priority, hard affinity | Topology tests, proxy-host injection, scheduler counters | In-game A/B still pending |
+| Windows execution | Execution-speed throttling disabled for process and task workers | Proxy-host telemetry | In-game A/B still pending |
+| Startup I/O | Attribute cache, miss cache, listing replay, sequential and large-fetch hints | Cache correctness, enumeration replay, API forwarding tests | Loading-window optimization |
+| Compression | zlib-ng bridge for validated level-1 deflate and inflate | Plaintext and Adler-32 parity against zlib 1.2.11; real-state round trip when present | Live save/load A/B pending |
+| Lock handoff | 8192-spin critical-section initialization budget | Hook tests and proxy-host counters | In-game A/B still pending |
+
+This table prevents microbenchmarks and offline tests from being presented as a controlled simulation result. The official project does not publish an OFF/ON multiplier until the same save, speed, mod list, and hardware produce matching TickTask exports.
+
+---
+
+## Complete optimization catalog (`v0.2.0`)
+
+### 1. Simulation compute and task telemetry
+
+1. **Validated stable pointer sort replacement**
+   - **Victoria 3 limitation**: the native pointer sorter uses a 32-element insertion and merge path. Large political, economic, or AI containers can reorder the same pointer ranges repeatedly during simulation updates.
+   - **Implementation**: replaces the validated sorter at RVA `0x1079DC0` with a stable LSD radix path. A chain scan stages 32-bit keys, skips ordered input, skips unchanged radix segments, and processes only the active 11-bit segments. Arrays below 512 elements, non-contiguous layouts, failed prefix checks, and calls over the workspace budget use the original engine function.
+   - **Verification**: differential tests compare the result with `std::stable_sort`. The benchmark covers duplicate-heavy, low-bit, random 32-bit, and engine-sized distributions. The offline crossover is 512 elements; the 256-element and smaller engine path remains in place.
+
+2. **Seven-task simulation timing**
+   - **Victoria 3 limitation**: the stock TickTask export groups work into large engine tasks and cannot show whether an internal replacement changes each validated task.
+   - **Implementation**: installs timing detours for `RecalculateModifierNodes`, `UpdatePopGrowth`, `UpdateEmployment`, `ProcessEconomicMigration`, `UpdateWorldMarket`, `PrepareNavyAIData`, and `UpdateAI`.
+   - **Safety**: every target is checked against the exact PE timestamp, image size, checksum, and `.pdata` range. A different build leaves all timing hooks disabled.
+   - **Output**: `plugins\vic3_compute_timings.csv` records calls, total nanoseconds, and the longest call per task.
+
+3. **TickTask diagnostics**
+   - **Victoria 3 limitation**: task time, gamestate hold time, frame cadence, and conflict pairs are exported in a flat CSV without a common report view.
+   - **Implementation**: `tools\ticktask_report.py` reports task hotspots, frame percentiles, same-frame overlaps, baseline/candidate comparisons, automatic thresholds, and the task-level plugin timing.
+   - **Contract**: `lock_ms` is the longest gamestate hold recorded by each task. It is not lock wait time. A comparison is rejected when per-frame task counts differ.
+
+### 2. Task placement and execution state
+
+4. **Hybrid P/E task class placement**
+   - **Victoria 3 limitation**: engine task workers can cross performance and efficiency cores during bursty simulation jobs. Oversubscription also hides the cost of placing low-priority work on the same latency-sensitive lanes.
+   - **Implementation**: separates normal and low-priority worker budgets, places them into the corresponding core class, reserves the first performance lane for the main simulation thread, and caps discovery at the actual logical topology.
+   - **Default scope**: normal workers use the P-core class; background workers use the E-core class. `compact_task_groups_per_core` remains `0` because sharing physical P cores can reduce total throughput.
+
+5. **Single-lane affinity and normal priority**
+   - **Victoria 3 limitation**: a class mask still lets Windows move a worker across SMT siblings or physical cores, which adds cache migration during a long simulation burst.
+   - **Implementation**: the default profile pins each named task worker to one logical lane after classification and raises normal task workers to above-normal priority. Set `hard_affinity = 0` or `normal_thread_above_normal = 0` for comparison runs.
+   - **Safety**: thread placement only runs after Victoria 3 names the worker with a recognized task pattern.
+
+6. **Execution-speed and timer controls**
+   - **Victoria 3 limitation**: Windows can throttle native workers during long background work.
+   - **Implementation**: disables execution-speed throttling for the process, disables it separately for each named task worker, requests a 1 ms timer period, and initializes engine critical sections with a bounded user-space spin budget.
+   - **Scope**: the main simulation thread stays under Windows placement by default. Its affinity and priority are opt-in.
+
+### 3. Startup loading and read-only I/O
+
+7. **Read-only attribute cache**
+   - **Victoria 3 limitation**: startup repeatedly probes the same game, user, and workshop paths through `GetFileAttributesExW` and `GetFileAttributesA`.
+   - **Implementation**: caches only successful and failed metadata inside approved roots, bounded by TTL and entry limits. ANSI APIs reuse the cache only when conversion to Unicode is lossless.
+
+8. **Directory miss and listing caches**
+   - **Victoria 3 limitation**: mod loading repeats failed directory probes and full `FindFirstFile` traversals.
+   - **Implementation**: caches failed probes without retaining live handles. Complete read-only enumerations are stored as compact metadata plus `MAX_PATH` names and replayed without two copies of every `WIN32_FIND_DATAW`. Expired records are reclaimed when the same key expires or a cache budget is reached.
+
+9. **Sequential and large-fetch hints**
+   - **Victoria 3 limitation**: read-only startup files lack access-pattern hints, and basic directory scans fetch entries in small batches.
+   - **Implementation**: adds `FILE_FLAG_SEQUENTIAL_SCAN` to eligible read-only files and `FIND_FIRST_EX_LARGE_FETCH` to basic directory queries.
+   - **Boundary**: the startup window defaults to 180 seconds. After this window, loading hooks become direct pass-throughs.
+
+### 4. Compression bridge and native safety
+
+10. **zlib-ng compression bridge**
+    - **Victoria 3 limitation**: the game links a static zlib 1.2.11 implementation for compressed streams and save payloads.
+    - **Implementation**: resolves eight zlib functions from unique `.pdata` ranges and routes validated level-1 deflate streams and compatible inflate streams through zlib-ng 2.3.3. Other levels remain native.
+    - **Verification**: compressed output is decoded by the original zlib 1.2.11. Plaintext and Adler-32 must match. When a local Victoria 3 `gamestate` exists, the tests perform a complete round trip.
+
+11. **Fail-closed `version.dll` proxy**
+    - **Implementation**: forwards all 17 system `version.dll` exports and loads the accelerator only in a host named `victoria3.exe`.
+    - **Validation**: rejects unsupported machine types, images, function prefixes, and mismatched `.pdata` ranges before enabling hooks.
+
+12. **Read-only scope guard**
+    - **Implementation**: limits VFS hooks to game, user-data, host, workshop, and explicitly configured roots.
+    - **Safety**: successful enumeration handles are not retained. Cache hits require read-only requests. The plugin never writes game or mod `.txt` files.
+
+---
+
+## Installation
+
+### Requirements
+
+- **Victoria 3 Steam `1.15.3` (Windows x64)**
+- Windows 10 or Windows 11 x64
+- Visual Studio 2022 with the MSVC x64 workload when building from source
+
+The current engine hooks validate these host values:
+
+```text
+image_size = 0x612F000
+timestamp  = 0x6B0D428D
+checksum   = 0x05FCB40A
+```
+
+An updated Victoria 3 executable can still load the proxy, but internal hooks remain inactive until the new build receives independent validation.
+
+### Steps
+
+1. Exit Victoria 3.
+2. Download `Victoria3-Perf-Accelerator-v0.2.0-win64.zip` from [GitHub Releases](https://github.com/cyberlieflife/Victoria3-Perf-Accelerator/releases).
+3. Open the game's `binaries` directory:
+
+   ```text
+   D:\Steam\steamapps\common\Victoria 3\binaries
+   ```
+
+4. Back up an existing `version.dll`.
+5. Extract the package with this layout:
+
+   ```text
+   Victoria 3/
+   └── binaries/
+       ├── victoria3.exe
+       ├── version.dll
+       └── plugins/
+           ├── vic3_perf_accel.dll
+           └── vic3_perf_accel.ini
+   ```
+
+6. Launch Victoria 3 normally.
+7. Open `binaries\plugins\vic3_perf_accel.log`. A successful load ends with:
+
+   ```text
+   [READY] Victoria 3 Perf Accelerator active
+   ```
+
+If another loader already owns `version.dll`, keep it and copy only the `plugins` directory. That loader must forward the normal `version.dll` exports.
+
+### Uninstall
+
+1. Exit Victoria 3.
+2. Remove `binaries\plugins\vic3_perf_accel.dll`.
+3. Restore the backed-up `version.dll`.
+4. Remove `vic3_perf_accel.ini` and the plugin directory when they are no longer needed.
+
+---
+
+## Configuration
+
+The profile is `plugins\vic3_perf_accel.ini`. Save it as UTF-8 without BOM. Every performance-path toggle is enabled in the shipped profile.
+
+To disable the complete accelerator:
+
+```ini
+[general]
+enabled = 0
+```
+
+### Process
+
+```ini
+[process]
+timer_resolution = 1
+power_throttling = 1
+steer_worker_threads = 1
+core_class_affinity = 1
+hard_affinity = 1
+normal_thread_above_normal = 1
+tune_task_execution = 1
+lower_background_priority = 1
+critical_section_spin_count = 8192
+```
+
+The value `worker_thread_cap = 0` derives the worker budget from the CPU topology. `normal_task_threads = 0` and `low_priority_task_threads = 0` do the same for each class. `compact_task_groups_per_core = 0` keeps workers spread across physical P cores. `main_thread_p_core = 0` and `main_thread_above_normal = 0` leave the main simulation thread under Windows placement.
+
+For a controlled comparison, disable the worker-placement layer together:
+
+```ini
+steer_worker_threads = 0
+core_class_affinity = 0
+hard_affinity = 0
+normal_thread_above_normal = 0
+tune_task_execution = 0
+```
+
+### Loading
+
+```ini
+[loading]
+file_attribute_cache = 1
+startup_window_sec = 180
+cache_ttl_ms = 5000
+max_cache_entries = 100000
+sequential_read_hint = 1
+directory_miss_cache = 1
+directory_listing_cache = 1
+max_directory_entries_per_listing = 8192
+max_cached_directory_entries = 32768
+large_fetch_hint = 1
+extra_root_1 =
+extra_root_2 =
+```
+
+`extra_root_1` and `extra_root_2` accept one explicit read-only mod root. Cached failed probes use the same approved-root check as successful metadata.
+
+### Compression
+
+```ini
+[compression]
+observe = 1
+canary = 1
+canary_level = 1
+bridge_deflate = 1
+bridge_inflate = 1
+```
+
+`observe = 1` records the zlib bridge activity. `canary = 1` enables the replacement for verified streams. `bridge_deflate` and `bridge_inflate` can disable one direction independently.
+
+### Simulation
+
+```ini
+[simulation]
+compute_timing = 1
+stable_sort = 1
+stable_sort_telemetry = 1
+```
+
+`stable_sort = 0` keeps the native sorter. `compute_timing = 1` and `stable_sort_telemetry = 1` record measurements and add a small amount of hot-path work. These are enabled in the shipped profile as requested.
+
+### Telemetry
+
+```ini
+[telemetry]
+sync_counters = 1
+```
+
+`sync_counters = 1` records critical-section entries and thread yields. Set it to `0` after collecting a diagnostic log to remove the counters from hot paths.
+
+---
+
+## Building from source
 
 Requirements:
 
 - Windows x64
-- Visual Studio 2022 with the MSVC x64 workload
+- Visual Studio 2022 with the **Desktop development with C++** workload
 
-Run:
+From the repository root, run:
 
 ```bat
 build.bat
 ```
 
-Artifacts are written to `dist`.
-
-## Install
-
-1. Exit Victoria 3.
-2. Back up the existing copy of
-   `D:\Steam\steamapps\common\Victoria 3\binaries\version.dll` if present.
-3. Copy `dist\version.dll` to `D:\Steam\steamapps\common\Victoria 3\binaries`.
-4. Copy the `dist\plugins` directory to `D:\Steam\steamapps\common\Victoria 3\binaries`.
-5. Launch Victoria 3 and inspect `binaries\plugins\vic3_perf_accel.log`.
-
-A successful load ends with:
+The script builds the proxy, plugin, probe, test host, and test suite, then runs the offline validators. The deliverables are written to:
 
 ```text
-[READY] Victoria 3 Perf Accelerator active
-```
-
-To stop using the accelerator, remove `binaries\version.dll` and
-`binaries\plugins\vic3_perf_accel.dll`.
-Restore the backed-up `version.dll` when the installation replaced a third-party proxy.
-
-## Configuration
-
-`plugins\vic3_perf_accel.ini` controls every feature. Set `enabled = 0` for a complete
-runtime bypass. File metadata caching and sequential read hints end automatically after
-the startup window. Compression observation is controlled by
-`[compression] observe`. Task-thread placement is controlled by
-`[process] steer_worker_threads`, `worker_thread_cap`, `normal_task_threads`, and
-`low_priority_task_threads`. `compact_task_groups_per_core` enables compact task
-placement when set above zero. `core_class_affinity` keeps task workers within their
-P/E class. `normal_task_spill_threshold` limits normal steering when set above zero.
-`hard_affinity` pins a worker to its selected lane, and
-`normal_thread_above_normal` raises normal-worker priority for benchmark runs.
-`[telemetry] sync_counters = 1` enables the default-off
-atomic counters for critical-section entries and thread yields. The zlib-ng path requires
-`canary = 1`, accepts compression streams whose level matches `canary_level`, and
-accepts validated zlib 1.2.11 decompression streams. `bridge_deflate` and
-`bridge_inflate` limit the canary bridge by direction.
-
-`[simulation] stable_sort = 1` enables the stable pointer-sort replacement.
-`stable_sort_telemetry = 1` enables per-call sort counters and telemetry exports.
-`[simulation] compute_timing = 1` records the validated simulation task timings without
-changing their results. `tools\ticktask_report.py --compute-dump` joins the task timing
-CSV with the plugin dump and reports calls, accumulated hook time, and the longest call.
-Set `stable_sort = 0` to keep the original sorter.
-
-`[process] critical_section_spin_count` controls the initialization-time spin budget.
-The default is `8192`; `0` preserves the Windows default.
-
-## Verification
-
-```bat
-dist\vic3_perf_tests.exe
+dist\version.dll
+dist\plugins\vic3_perf_accel.dll
+dist\plugins\vic3_perf_accel.ini
 dist\vic3_probe.exe
+dist\vic3_perf_tests.exe
 ```
 
-When Victoria 3 has exported `ticktask_timings.csv`, summarize the real
-simulation hotspots and lock time without launching the game:
+---
+
+## Correctness and safety verification
+
+### Offline binary and runtime gates
 
 ```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
-```
-
-For an automated regression check, use `--check`. It fails when lock share or the
-largest task exceeds the default budget (`95%` and `20%`):
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
-```
-
-Use `--hotspots` to rank tasks by cumulative execution time and show their frame cadence.
-`lock_ms` sums the longest gamestate hold in each record. It does not measure wait time.
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
-```
-
-For same-frame TickTask conflict pairs, use `--conflicts`:
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --conflicts
-```
-
-To compare a baseline and a candidate export, use `--compare`:
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv
-```
-
-Use `--frames` to report median, p95, p99, and the slowest frame totals:
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --frames
-```
-
-Find fixed state-region traversal candidates in Victoria 3 script:
-
-```bat
-D:\Python313\python.exe tools\scan_state_region_checks.py "D:\Steam\steamapps\common\Victoria 3\game\common" --context ai_strategies
-```
-
-Build the optional AI strategy compute optimizer into a separate mod directory:
-
-```bat
-D:\Python313\python.exe tools\build_ai_trial.py "D:\Steam\steamapps\common\Victoria 3" work\v3pa_ai_compute
-D:\Python313\python.exe tools\verify_vic3_script.py work\v3pa_ai_compute
-```
-
-The generated directory includes `optimization_report.txt` with the exact
-replacement count and patched files.
-
-Verify that the documented simulation tuning still matches the source:
-
-```bat
+dist\vic3_probe.exe --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --simulation
+dist\vic3_probe.exe --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib
 D:\Python313\python.exe tools\verify_vic3_perf.py
 ```
 
-The integration test host is intentionally named `victoria3.exe`:
+The local suites cover:
+
+- the full 17-export `version.dll` proxy;
+- PE identity, `.pdata` ranges, relative call targets, and pattern scanning;
+- task target ranges for all seven validated simulation functions;
+- stable radix sort equivalence, stability, pass selection, and workspace limits;
+- startup metadata, miss, listing, and enumeration replay behavior;
+- zlib-ng plaintext and Adler-32 parity;
+- proxy-host injection and telemetry exports.
+
+### Simulation comparison
+
+No simulation-speed percentage is claimed without controlled OFF/ON evidence. Use the same save, speed, mod list, and hardware.
+
+1. Run with `[general] enabled = 0` for a fixed number of months.
+2. Export `ticktask_timings.csv`.
+3. Run the same save with the shipped profile for the same number of months.
+4. Export a second `ticktask_timings.csv`.
+5. Compare matching runs:
+
+   ```bat
+   D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv --frames --hotspots
+   ```
+
+The comparison rejects files whose per-frame task counts do not match. `lock_ms` is the sum of the longest gamestate hold per task, not lock wait time.
+
+To inspect the plugin's seven task timings:
 
 ```bat
-dist\victoria3.exe
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --compute-dump plugins\vic3_compute_timings.csv
 ```
 
-It loads the local proxy, verifies system version API forwarding, exercises the hooked
-file APIs, validates hit counters through `Vic3PerfGetTelemetry`, verifies task-thread
-placement telemetry through scalar scheduler exports, and waits for the accelerator log
-to report `READY`.
+### Existing measurements
 
-## Performance Scope
+| Measurement | Range or dataset | Result | Use |
+|---|---|---:|---|
+| Radix crossover, duplicate-heavy | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
+| Radix crossover, random 32-bit | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
+| Engine-sized sorter | 32–512 pointers | Native path retained below 512 | Documents the fallback boundary |
+| zlib repetitive level 1 | Captured from the repository test suite | 311.6 MiB/s vs 217.8 MiB/s native | Compression-only evidence |
+| zlib mixed level 1 | Captured from the repository test suite | 95.3 MiB/s vs 44.2 MiB/s native | Compression-only evidence |
+| Live game simulation | Not yet recorded | No speedup claim | Requires same-save A/B |
 
-Version 0.2.0 makes AI strategy compute the primary simulation-speed path. The
-optional V3PA AI Compute Optimizer replaces 14 repeated country-state traversal
-checks with direct state-region lookups in `00_default_strategy.txt` and
-`02_diplomatic_strategies.txt`. Worker affinity, CPU-time telemetry, task-thread
-throttling control, ANSI file API coverage, startup metadata caching, and the
-direction-selectable zlib-ng canary bridge remain supporting changes. Compacting
-directory cache entries reduces loading-window memory pressure. The stable pointer sort
-uses the engine sorter below 512 elements and the faster radix path above that boundary.
-The repository does not publish a simulation-speed multiplier without a
-controlled OFF/ON run on the same save, game speed, and hardware.
+These measurements are subsystem evidence. They are not a simulation-speed percentage.
 
-## Roadmap
+---
 
-- Validated Victoria 3 engine signatures for PhysFS and scripting internals
-- Live Victoria 3 save/load validation for the opt-in zlib bridge
-- Reproducible simulation benchmark and TickTask profiling
-- Asynchronous local save spool
-- Render and script hotspots after profiler-backed evidence
+## Troubleshooting
+
+| Symptom | Action |
+|---|---|
+| No `vic3_perf_accel.log` | Confirm `version.dll` and `plugins` are under the `binaries` directory. |
+| `host is not victoria3.exe` | Remove the proxy from other executables and install it under Victoria 3 only. |
+| Internal hooks are inactive | Check the PE identity and validated build. The plugin fails closed on an unknown build. |
+| Startup hook writes no `vfs root=` lines | Check the loading-window configuration and approved roots. |
+| `simulation sort=0` | Check the target prefix and game version. The native sorter remains active. |
+| No `ticktask_timings.csv` | Enable Victoria 3's TickTask timing export. The plugin cannot create a missing game export. |
+| Compression bridge remains unresolved | Check the `compression mode=... resolved=... installed=...` log line. |
+| Game update broke the plugin | Keep the proxy for startup features or remove it until the new executable is validated. |
+
+---
+
+## Compatibility and license
+
+The current engine contracts are validated for Victoria 3 `1.15.3` Windows x64. The AI script optimizer under `tools\build_ai_trial.py` creates a separate mod directory and is not installed by the runtime plugin.
+
+This project is licensed under the [MIT License](LICENSE). Bundled third-party code retains its own license: MinHook uses BSD 2-Clause, while zlib 1.2.11 and zlib-ng use the zlib License.

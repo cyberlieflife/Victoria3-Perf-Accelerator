@@ -1,192 +1,365 @@
-# Victoria 3 Perf Accelerator
+# Victoria 3 性能加速插件 `v0.2.0`（`1.15.3 x64`）
 
-面向 Victoria 3 的 Windows x64 原生性能加速器。当前版本 `0.2.0`，基于 Victoria 3 1.15.x，
-游戏本体与存档保持只读；内部计算优化通过独立 Mod 分发。
+[English](README.md) | **简体中文**
 
-## 当前功能
+[![构建与测试](https://img.shields.io/badge/构建与测试-离线通过-brightgreen)]()
+[![Victoria 3 版本](https://img.shields.io/badge/Victoria%203-Steam%201.15.3%20x64-blue)](#安装与使用)
+[![计算语义](https://img.shields.io/badge/计算语义-排序稳定-orange)](#正确性与安全性验证)
+[![开源协议](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
-- `version.dll` 透明代理仅在 `victoria3.exe` 中加载 `plugins\vic3_perf_accel.dll`，
-  同时完整转发系统 `version.dll` 的 17 个导出接口。
-- 插件启动前校验宿主进程名称与 AMD64 PE 映像，任一检查失败即保持关闭。
-- 启动期缓存游戏目录、用户 Mod 目录和 Steam 创意工坊目录中的
-  `GetFileAttributesExW` 查询结果。
-- 启动期对只读 `CreateFileW` 请求增加 `FILE_FLAG_SEQUENTIAL_SCAN`。
-- 启动期缓存 `FindFirstFileW` 与 `FindFirstFileExW` 的失败查询，不保留成功枚举的
-  目录句柄。
-- 完整遍历过的 `FindFirstFileW` 与 `FindFirstFileExW` 结果会在启动期转为内存目录
-  索引，重复扫描直接回放。
-- 目录列表仅在相同查询过期或缓存达到条目预算时回收过期项，完成一次遍历不再扫描
-  整个缓存表。
-- 基础信息级别的 `FindFirstFileExW` 查询使用 `FIND_FIRST_EX_LARGE_FETCH`。
-- 请求 1 毫秒系统定时器精度并关闭 Windows 执行速度节流。
-- 新初始化的引擎临界区获得 8192 次有界用户态自旋预算，用于吸收短锁交接，
-  避免立即进入内核等待。
-- 命名普通任务线程和低优先级任务线程分别放置到 P 核和 E 核。普通任务线程使用
-  首个 P 核之外的逻辑通道；低优先级线程的优先级不超过 `BELOW_NORMAL`。
-- 核心类别亲和性把普通任务线程限制在 P 核集合、低优先级线程限制在 E 核集合，
-  Windows 仍可在同类核心之间调度。
-- 调度器汇总会记录已跟踪任务线程数、累计 CPU 时间和每线程平均 CPU 时间。
-- 普通任务的类别亲和掩码会排除保留给主线程的 P 核通道，线程扩张不会重新占用
-  模拟主线程通道。
-- 每个命名任务线程会单独关闭 Windows 执行速度节流。
-- 可选单通道硬亲和与普通线程提权，供受控性能对比使用。
-- 可选的紧凑任务组放置会让同组普通线程共享一个物理 P 核，再轮换到下一个 P 核。
-- `vic3_probe.exe` 可在不启动游戏、不修改文件的情况下读取 Victoria 3 版本、
-  引擎分支、关键导入函数和 PE 信息。
-- `vic3_probe.exe --zlib` 依据已校验的 `.pdata` 函数边界定位静态 zlib 1.2.11
-  压缩与解压函数。
-- 可选的 zlib 桥可将已校验的 level `1` 压缩流和解压流交给 zlib-ng 2.3.3，
-  不改变存档格式。在完成真实游戏内存档/载入验证前，该功能默认关闭。
-- ANSI 版 `GetFileAttributesA` 与 `CreateFileA` 在路径可无损转换时复用启动期缓存
-  和顺序读取提示，否则直接回落原 API。
-- 目录枚举缓存只保留回放所需的元数据和 `MAX_PATH` 文件名，不再为每条记录保留
-  两份 `WIN32_FIND_DATAW` 的长文件名数组。
-- 原生稳定指针排序钩子已与 Victoria 3 1.15.3 排序器核对。它只对至少 512 个元素的
-  连续指针区使用三趟 11 位 LSD 基数排序，其余输入全部回落原函数。离线对比中，
-  游戏原有的 32 元素插入排序与归并路径在 256 元素以内仍然更快。
-- 离线测试覆盖 PE 解析、特征串扫描、代理转发、插件加载、目录缓存正确性、命中统计
-  完整目录枚举回放及全部代理导出接口。压缩测试使用原始 zlib 1.2.11 验证
-  zlib-ng 输出对应的明文与 Adler-32。本机存在 Victoria 3 存档时，测试还会解码
-  真实 `gamestate` 并验证完整的 zlib-ng 往返。
+面向 **Victoria 3 `1.15.3`（Windows x64 / Steam）** 的原生 C++20 性能优化插件。
 
-V3 引擎内部补丁保持显式启用和失败关闭。每个内部热点都必须先通过 Victoria 3
-专属特征解析和函数体验证，不能直接套用 HOI4 偏移。
+本项目沿用 HOI4、EU4 与 Stellaris 性能加速器的原生运行时方向，但当前已验证的范围更窄。它重点处理经过实测确认的引擎排序边界、启动期重复文件查询、目录枚举、任务线程放置、执行速度节流以及已校验的 zlib 压缩边界，不把尚未实测的结果写成游戏提速倍数。
 
-## 构建
+实现遵守以下约束：
 
-需要 Visual Studio 2022 与 MSVC x64 工具链。在仓库目录运行：
+- 不修改任何游戏本体或 Mod 的 `.txt` 脚本文件。
+- 不跳过模拟 tick，也不削减 AI 逻辑。
+- 不改变存档格式、联机校验码或游戏规则。
+- 每个引擎 Hook 都必须先通过已知构建检查和函数体校验。
+- 输入形态或目标函数超出已验证契约时，调用原版引擎函数。
+- AI 优化器只生成独立 Mod，不属于运行时插件。
+
+---
+
+## 运行时配置（`v0.2.0`）
+
+发行配置默认开启全部独立性能路径，并开启会带来少量热路径开销的计数与计时。CPU 线程上限仍按实际拓扑推导，不写死数字。
+
+| 子系统 | 当前路径 | 验证证据 | 游戏速度状态 |
+|---|---|---|---|
+| 模拟计算 | 至少 512 个连续指针使用三趟 11 位 LSD 稳定基数排序 | 最多 16,384 个元素的差分测试、原生 Hook 和目标范围校验 | 仅有离线对比结果 |
+| 模拟任务 | 记录 7 个已校验 1.15.3 任务函数耗时 | 函数范围锁定、`.pdata` 边界、自动调用目标检查 | 诊断功能，不宣称提速 |
+| CPU 放置 | P/E 任务类别、主线程 P 核预留、普通线程提权、单通道硬亲和 | 拓扑测试、代理宿主注入、调度器计数 | 待实机 A/B |
+| Windows 执行状态 | 关闭进程与任务线程执行速度节流 | 代理宿主遥测 | 待实机 A/B |
+| 启动 I/O | 属性缓存、目录 miss 缓存、目录回放、顺序读取和大批量枚举提示 | 缓存正确性、枚举回放、API 转发测试 | 启动阶段优化 |
+| 压缩 | 已校验 level-1 deflate 与兼容 inflate 流交给 zlib-ng | 与 zlib 1.2.11 的明文和 Adler-32 对照，本机存档往返 | 待实机存读档 A/B |
+| 临界区交接 | 新临界区使用 8192 次有界用户态自旋 | Hook 与代理宿主计数 | 待实机 A/B |
+
+上表用来区分离线证据、诊断功能和待验证收益。项目不会把微基准换算成游戏提速倍数；只有同存档、同速度、同 Mod 列表、同硬件下的匹配 TickTask 导出，才会作为模拟对照依据。
+
+---
+
+## 全部优化清单（`v0.2.0`）
+
+### 一、模拟计算与任务计时
+
+1. **稳定指针排序替换**
+   - **Victoria 3 原版局限**：原生指针排序使用 32 元素插入排序和归并路径。大型政治、经济与 AI 容器在模拟期间会反复排序同一批指针。
+   - **改进**：对 RVA `0x1079DC0` 的已验证排序函数安装替换，使用稳定 LSD 基数排序。键预扫描按相邻元素链式推进，输入已经有序时直接返回；数组只处理实际变化的 11 位段。少于 512 个元素、输入不连续、目标前缀校验失败或超过工作区预算时，全部调用原版排序器。
+   - **验证**：与 `std::stable_sort` 做差分，覆盖大量重复键、低位键、随机 32 位键和引擎块状数据。离线交叉点是 512 个元素，256 个元素及以下继续使用原版路径。
+
+2. **7 个模拟任务耗时**
+   - **Victoria 3 原版局限**：TickTask 导出按大任务归类，无法判断内部替换是否改变具体模拟函数。
+   - **改进**：为 `RecalculateModifierNodes`、`UpdatePopGrowth`、`UpdateEmployment`、`ProcessEconomicMigration`、`UpdateWorldMarket`、`PrepareNavyAIData` 和 `UpdateAI` 安装计时 Hook。
+   - **安全边界**：每个目标都校验 PE 时间戳、映像大小、校验和与 `.pdata` 范围。构建不匹配时，全部计时 Hook 保持关闭。
+   - **输出**：`plugins\vic3_compute_timings.csv` 记录调用次数、累计纳秒和最长单次调用。
+
+3. **TickTask 诊断工具**
+   - **Victoria 3 原版局限**：任务耗时、gamestate 持有时长、帧周期和同帧冲突对只以平面 CSV 导出，没有统一视图。
+   - **改进**：`tools\ticktask_report.py` 支持热点排序、帧分位、同帧冲突、基线对照、自动阈值和插件任务计时。
+   - **统计口径**：`lock_ms` 是每个任务单次最长 gamestate 持锁时间，不是等待时间。每帧任务调用次数不一致时，工具拒绝对比。
+
+### 二、任务放置与执行状态
+
+4. **混合 P/E 核任务分类**
+   - **Victoria 3 原版局限**：引擎任务线程在突发模拟负载中可能跨大小核迁移。低优先级工作与延迟敏感工作共享核心，会让超量线程的成本被隐藏。
+   - **改进**：拆分普通任务与低优先级任务预算，分别放入 P 核和 E 核类别；首个 P 核通道留给模拟主线程；发现线程数量受实际逻辑拓扑限制。
+   - **默认范围**：普通线程进入 P 核类别，后台线程进入 E 核类别。`compact_task_groups_per_core` 保持 `0`，因为把多个普通线程压到同一物理 P 核可能降低总吞吐。
+
+5. **单通道硬亲和与普通线程提权**
+   - **Victoria 3 原版局限**：核心类别掩码仍允许 Windows 在 SMT 兄弟和物理核之间迁移线程，长模拟突发会带来缓存迁移。
+   - **改进**：任务线程完成命名分类后固定到一条逻辑处理器，普通任务线程提升到 above-normal 优先级。对照测试时可分别关闭 `hard_affinity` 和 `normal_thread_above_normal`。
+   - **安全边界**：只有 Victoria 3 按已识别的任务命名模式创建线程后，放置逻辑才会执行。
+
+6. **执行速度节流与定时器**
+   - **Victoria 3 原版局限**：Windows 可能在长时间后台任务中降低原生线程的执行速度。
+   - **改进**：关闭进程级执行速度节流，并对每个命名任务线程单独关闭节流；请求 1 ms 系统定时器精度；新初始化的引擎临界区获得有界用户态自旋。
+   - **默认范围**：模拟主线程的放置和优先级仍交给 Windows。需要受控对比时可显式开启主线程绑定。
+
+### 三、启动加载与只读 I/O
+
+7. **只读文件属性缓存**
+   - **Victoria 3 原版局限**：启动阶段重复探测同一条游戏、用户和创意工坊路径的 `GetFileAttributesExW` 与 `GetFileAttributesA`。
+   - **改进**：只缓存批准根目录内的成功与失败元数据，并受 TTL 和条目上限约束。ANSI API 只有在路径能无损转成 Unicode 时才复用缓存。
+
+8. **目录 miss 与完整列表缓存**
+   - **Victoria 3 原版局限**：Mod 加载会重复执行失败的目录探测和完整 `FindFirstFile` 遍历。
+   - **改进**：失败探测不保留任何活动句柄。完整只读枚举只保存紧凑元数据和 `MAX_PATH` 文件名，重复扫描直接回放，不再为每条记录保留两份 `WIN32_FIND_DATAW`。过期记录在相同 key 过期或缓存达到预算时回收。
+
+9. **顺序读取与大目录批量枚举提示**
+   - **Victoria 3 原版局限**：只读启动文件没有访问模式提示，基础目录枚举按较小批次取回。
+   - **改进**：给符合条件的只读文件添加 `FILE_FLAG_SEQUENTIAL_SCAN`，给基础目录查询添加 `FIND_FIRST_EX_LARGE_FETCH`。
+   - **作用窗口**：默认只在启动后 180 秒内生效。窗口结束后，加载 Hook 全部直通原 API。
+
+### 四、压缩桥与原生安全
+
+10. **zlib-ng 压缩桥**
+    - **Victoria 3 原版局限**：游戏使用静态 zlib 1.2.11 处理压缩流与存档负载。
+    - **改进**：通过唯一 `.pdata` 边界定位 8 个 zlib 函数，把已验证的 level-1 deflate 流和兼容 inflate 流交给 zlib-ng 2.3.3，其他压缩等级继续调用原版。
+    - **验证**：zlib-ng 输出必须能被原始 zlib 1.2.11 解码，明文和 Adler-32 必须一致。本机存在 Victoria 3 `gamestate` 时，测试会执行完整往返。
+
+11. **失败关闭的 `version.dll` 代理**
+    - **实现**：完整转发系统 `version.dll` 的 17 个导出，只在名为 `victoria3.exe` 的宿主中加载加速插件。
+    - **校验**：机器类型、映像、函数前缀或 `.pdata` 范围不匹配时，不启用 Hook。
+
+12. **只读范围守卫**
+    - **实现**：VFS Hook 只处理游戏、用户数据、宿主、创意工坊和显式配置的根目录。
+    - **安全**：不保留成功枚举句柄；缓存命中只接受只读请求；插件不写入游戏或 Mod 的 `.txt` 文件。
+
+---
+
+## 安装与使用
+
+### 环境要求
+
+- **Victoria 3 Steam `1.15.3`（Windows x64）**
+- Windows 10 或 Windows 11 x64
+- 从源码构建时需要 Visual Studio 2022 与 MSVC x64 工具链
+
+当前引擎 Hook 校验以下宿主信息：
+
+```text
+image_size = 0x612F000
+timestamp  = 0x6B0D428D
+checksum   = 0x05FCB40A
+```
+
+Victoria 3 更新后代理仍可加载，但在新版完成独立验证前，内部 Hook 保持关闭。
+
+### 部署步骤
+
+1. 完全退出 Victoria 3。
+2. 从 [GitHub Releases](https://github.com/cyberlieflife/Victoria3-Perf-Accelerator/releases) 下载 `Victoria3-Perf-Accelerator-v0.2.0-win64.zip`。
+3. 打开游戏的 `binaries` 目录：
+
+   ```text
+   D:\Steam\steamapps\common\Victoria 3\binaries
+   ```
+
+4. 如果目录已有 `version.dll`，先备份原文件。
+5. 解压后应形成以下结构：
+
+   ```text
+   Victoria 3/
+   └── binaries/
+       ├── victoria3.exe
+       ├── version.dll
+       └── plugins/
+           ├── vic3_perf_accel.dll
+           └── vic3_perf_accel.ini
+   ```
+
+6. 正常启动 Victoria 3。
+7. 打开 `binaries\plugins\vic3_perf_accel.log`。加载成功时最后一行是：
+
+   ```text
+   [READY] Victoria 3 Perf Accelerator active
+   ```
+
+如果已有第三方加载器占用 `version.dll`，保留原加载器，只复制 `plugins` 目录。原加载器必须转发系统 `version.dll` 的常规导出。
+
+### 卸载
+
+1. 退出 Victoria 3。
+2. 删除 `binaries\plugins\vic3_perf_accel.dll`。
+3. 恢复备份的 `version.dll`。
+4. 不再使用时，可以删除 `vic3_perf_accel.ini` 和插件目录。
+
+---
+
+## 配置
+
+配置文件是 `plugins\vic3_perf_accel.ini`，保存为 UTF-8 无 BOM。发行配置默认开启所有性能路径。
+
+完整旁路插件：
+
+```ini
+[general]
+enabled = 0
+```
+
+### 进程
+
+```ini
+[process]
+timer_resolution = 1
+power_throttling = 1
+steer_worker_threads = 1
+core_class_affinity = 1
+hard_affinity = 1
+normal_thread_above_normal = 1
+tune_task_execution = 1
+lower_background_priority = 1
+critical_section_spin_count = 8192
+```
+
+`worker_thread_cap = 0` 按 CPU 拓扑推导线程预算，`normal_task_threads = 0` 与 `low_priority_task_threads = 0` 分别为两类任务推导预算。`compact_task_groups_per_core = 0` 让线程分散到物理 P 核。`main_thread_p_core = 0` 与 `main_thread_above_normal = 0` 让 Windows 管理模拟主线程。
+
+需要关闭任务放置层做对照时，可以一起修改：
+
+```ini
+steer_worker_threads = 0
+core_class_affinity = 0
+hard_affinity = 0
+normal_thread_above_normal = 0
+tune_task_execution = 0
+```
+
+### 加载
+
+```ini
+[loading]
+file_attribute_cache = 1
+startup_window_sec = 180
+cache_ttl_ms = 5000
+max_cache_entries = 100000
+sequential_read_hint = 1
+directory_miss_cache = 1
+directory_listing_cache = 1
+max_directory_entries_per_listing = 8192
+max_cached_directory_entries = 32768
+large_fetch_hint = 1
+extra_root_1 =
+extra_root_2 =
+```
+
+`extra_root_1` 与 `extra_root_2` 各接受一个显式只读 Mod 根目录。失败探测缓存与成功元数据使用相同的批准根目录检查。
+
+### 压缩
+
+```ini
+[compression]
+observe = 1
+canary = 1
+canary_level = 1
+bridge_deflate = 1
+bridge_inflate = 1
+```
+
+`observe` 记录压缩桥活动，`canary` 对已验证流启用替换。`bridge_deflate` 与 `bridge_inflate` 可以单独关闭一个方向。
+
+### 模拟
+
+```ini
+[simulation]
+compute_timing = 1
+stable_sort = 1
+stable_sort_telemetry = 1
+```
+
+`stable_sort = 0` 保留原版排序器。`compute_timing` 与 `stable_sort_telemetry` 会记录测量数据，并给热路径增加少量工作；发行配置按要求默认开启。
+
+### 遥测
+
+```ini
+[telemetry]
+sync_counters = 1
+```
+
+`sync_counters` 统计临界区进入与线程让出。完成诊断日志采集后可以设为 `0`，从热路径移除计数器。
+
+---
+
+## 从源码构建
+
+需要：
+
+- Windows x64
+- Visual Studio 2022，安装 **使用 C++ 的桌面开发** 工作负载
+
+在仓库根目录运行：
 
 ```bat
 build.bat
 ```
 
-产物生成在 `dist`。
-
-## 安装
-
-1. 完全退出 Victoria 3。
-2. 如果 `binaries` 目录已有 `version.dll`，先备份原文件。
-3. 将 `dist\version.dll` 复制到 `D:\Steam\steamapps\common\Victoria 3\binaries`。
-4. 将 `dist\plugins` 整个目录复制到同一 `binaries` 目录。
-5. 启动游戏后查看 `binaries\plugins\vic3_perf_accel.log`。
-
-加载成功的最后一行应为：
+脚本会构建代理、插件、探针、测试宿主和测试程序，并自动运行离线验证。产物位于：
 
 ```text
-[READY] Victoria 3 Perf Accelerator active
-```
-
-需要停用时，删除 `binaries\version.dll` 与 `binaries\plugins\vic3_perf_accel.dll`。如果覆盖过第三方
-代理，恢复对应备份。
-
-## 配置
-
-`plugins\vic3_perf_accel.ini` 控制全部功能。`enabled = 0` 可完全旁路插件。文件元数据
-缓存和顺序读取提示只在启动窗口内生效，窗口结束后自动旁路。压缩观察由
-`[compression] observe` 控制。任务线程绑定由 `[process] steer_worker_threads`、
-`worker_thread_cap`、`normal_task_threads` 和 `low_priority_task_threads` 控制。
-`compact_task_groups_per_core` 大于零时启用紧凑任务组放置。
-`core_class_affinity` 把任务线程限制在 P/E 核类别内；
-`normal_task_spill_threshold` 大于零时限制普通线程的绑定数量。
-`hard_affinity` 会把线程固定到单条逻辑通道，`normal_thread_above_normal`
-把普通线程提升到 above-normal 优先级，二者都用于受控对比。
-`[telemetry] sync_counters` 默认关闭，开启后记录临界区进入和线程让出次数。
-`[process] critical_section_spin_count` 控制初始化的自旋预算，默认 `8192`；
-设为 `0` 时保留 Windows 默认值。
-zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别与 `canary_level`
-完全一致的流，并接受已校验的 zlib 1.2.11 解压流。`bridge_deflate` 和
-`bridge_inflate` 可以按方向限制 canary 桥。
-
-`[simulation] stable_sort = 1` 开启稳定指针排序替换，设为 `0` 可保留原版排序器。
-`stable_sort_telemetry = 1` 开启每次排序的计数器和遥测导出，默认关闭。
-`[simulation] compute_timing = 1` 只记录已校验模拟任务的耗时，不改变任务结果。
-配合 `tools\ticktask_report.py --compute-dump` 可以把 TickTask CSV 与插件任务计时
-合并，输出调用次数、累计钩子耗时和最长单次调用。
-
-## 验证
-
-```bat
-dist\vic3_perf_tests.exe
+dist\version.dll
+dist\plugins\vic3_perf_accel.dll
+dist\plugins\vic3_perf_accel.ini
 dist\vic3_probe.exe
+dist\vic3_perf_tests.exe
 ```
 
-游戏导出 `ticktask_timings.csv` 后，可以离线汇总模拟任务耗时。`lock_ms` 汇总各条记录中最长的游戏状态持锁时间，不能据此推算等待时间：
+---
+
+## 正确性与安全性验证
+
+### 离线二进制与运行时门禁
 
 ```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv
-```
-
-需要自动回归检查时加 `--check`；默认阈值为上述持锁时间之和占累计任务耗时不超过 `95%`、单任务占比不超过 `20%`，
-超限会返回非零退出码：
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --check
-```
-
-需要按累计任务耗时排序并查看调用周期时加 `--hotspots`：
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --hotspots
-```
-
-需要查看同帧执行的 TickTask 冲突对时加 `--conflicts`：
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --conflicts
-```
-
-需要对比基线和新版导出的 TickTask 指标时加 `--compare`：
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv
-```
-
-需要查看帧耗时分布时加 `--frames`：
-
-```bat
-D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --frames
-```
-
-扫描 Victoria 3 脚本中固定州区域的遍历候选：
-
-```bat
-D:\Python313\python.exe tools\scan_state_region_checks.py "D:\Steam\steamapps\common\Victoria 3\game\common" --context ai_strategies
-```
-
-生成独立的 AI 策略计算优化 Mod，并做编码与花括号校验：
-
-```bat
-D:\Python313\python.exe tools\build_ai_trial.py "D:\Steam\steamapps\common\Victoria 3" work\v3pa_ai_compute
-D:\Python313\python.exe tools\verify_vic3_script.py work\v3pa_ai_compute
-```
-
-生成的目录包含 `optimization_report.txt`，列出精确替换数量和被修改的文件。
-
-校验文档中的模拟调优参数是否仍与源码一致：
-
-```bat
+dist\vic3_probe.exe --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --simulation
+dist\vic3_probe.exe --exe "D:\Steam\steamapps\common\Victoria 3\binaries\victoria3.exe" --game-root "D:\Steam\steamapps\common\Victoria 3" --zlib
 D:\Python313\python.exe tools\verify_vic3_perf.py
 ```
 
-集成测试程序固定命名为 `victoria3.exe`，用于验证代理加载、系统版本 API 转发、
-文件 API 挂钩、`Vic3PerfGetTelemetry` 命中统计、调度器标量遥测导出中的任务线程
-绑定统计和 `READY` 日志：
+本机测试覆盖：
+
+- 完整 17 个 `version.dll` 代理导出；
+- PE 信息、`.pdata` 范围、相对调用目标和特征串扫描；
+- 7 个模拟任务的函数目标范围；
+- 基数排序等价性、稳定性、段选择和工作区上限；
+- 启动元数据、失败探测、目录列表与枚举回放；
+- zlib-ng 明文和 Adler-32 一致性；
+- 代理宿主注入与遥测导出。
+
+### 模拟对照
+
+没有受控 OFF/ON 证据时，项目不公布模拟提速百分比。对照必须使用同一存档、同一速度、同一 Mod 列表和同一硬件：
+
+1. 使用 `[general] enabled = 0` 推进固定月份数。
+2. 导出 `ticktask_timings.csv`。
+3. 使用发行配置推进同一存档相同月份数。
+4. 导出第二份 `ticktask_timings.csv`。
+5. 对比两份匹配样本：
+
+   ```bat
+   D:\Python313\python.exe tools\ticktask_report.py baseline.csv --compare candidate.csv --frames --hotspots
+   ```
+
+每帧任务调用次数不一致时，工具拒绝对比。`lock_ms` 是每个任务单次最长 gamestate 持锁时间之和，不是等待时间。
+
+查看插件 7 个任务计时：
 
 ```bat
-dist\victoria3.exe
+D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --compute-dump plugins\vic3_compute_timings.csv
 ```
 
-## 后续阶段
+### 现有测量
 
-当前版本为 0.2.0，模拟速度主线改为游戏内部 AI 策略计算优化。可选
-V3PA AI Compute Optimizer 会把 `00_default_strategy.txt` 和
-`02_diplomatic_strategies.txt` 中 14 处重复的国家州遍历换成直接州区域查询。
-线程亲和、CPU 时间观测和任务线程节流控制、ANSI 文件 API 覆盖、启动缓存与
-可按方向选择的 zlib-ng canary 桥作为辅助改动。紧凑目录缓存降低加载窗口内的
-内存压力。稳定指针排序在不同数组规模上的基准结果不一致，因此继续保持可选。
+| 测量项 | 范围或数据 | 结果 | 用途 |
+|---|---|---:|---|
+| 重复键基数排序交叉点 | 512 至 16,384 个指针 | 离线基准中 512 个以上更快 | 支持生产阈值 |
+| 随机 32 位键排序交叉点 | 512 至 16,384 个指针 | 离线基准中 512 个以上更快 | 支持生产阈值 |
+| 引擎块状排序 | 32 至 512 个指针 | 512 个以下保留原版路径 | 记录回落边界 |
+| 重复数据 level-1 压缩 | 仓库测试数据 | 311.6 MiB/s，原生 217.8 MiB/s | 仅压缩子系统证据 |
+| 混合数据 level-1 压缩 | 仓库测试数据 | 95.3 MiB/s，原生 44.2 MiB/s | 仅压缩子系统证据 |
+| 实机模拟 | 尚未记录 | 不宣称提速 | 需要同存档 A/B |
 
-- 可重复的模拟基准与 TickTask 性能剖析
-- 验证后的 Victoria 3 PhysFS 与脚本引擎内部特征
-- 可选 zlib 桥的真实游戏内存档/载入验证
-- 本地存档异步落盘
-- 在有性能剖析证据后接入渲染与脚本热点
+这些数字只证明子系统行为，不代表游戏模拟提速。
+
+---
+
+## 常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 没有 `vic3_perf_accel.log` | 确认 `version.dll` 与 `plugins` 位于 `binaries` 目录。 |
+| 日志提示 `host is not victoria3.exe` | 从其他可执行文件移除代理，只安装到 Victoria 3。 |
+| 内部 Hook 未启用 | 检查 PE 信息与已验证构建。未知构建会失败关闭。 |
+| 没有 `vfs root=` 日志 | 检查启动窗口配置与批准根目录。 |
+| 日志显示 `simulation sort=0` | 检查游戏版本和目标函数前缀。原版排序器会继续工作。 |
+| 找不到 `ticktask_timings.csv` | 先启用 Victoria 3 的 TickTask 计时导出。插件无法生成缺失的游戏导出。 |
+| 压缩桥没有解析成功 | 检查 `compression mode=... resolved=... installed=...` 日志。 |
+| 游戏更新后内部功能失效 | 可以保留启动 I/O 代理，或移除插件等待新版验证。 |
+
+---
+
+## 兼容性与协议
+
+当前引擎契约只对 Victoria 3 `1.15.3` Windows x64 验证。`tools\build_ai_trial.py` 生成的 AI 脚本优化器位于独立 Mod 目录，运行时插件不会自动安装。
+
+本项目使用 [MIT License](LICENSE)。随项目分发的第三方组件保留各自协议：MinHook 使用 BSD 2-Clause，zlib 1.2.11 与 zlib-ng 使用 zlib License。
