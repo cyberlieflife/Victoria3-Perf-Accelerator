@@ -48,6 +48,7 @@ struct State {
     std::uint64_t executed_passes = 0;
     std::uint64_t changed_bits = 0;
     std::uint64_t inversions = 0;
+    std::uint64_t final_copies = 0;
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> elements{0};
     std::atomic<std::uint64_t> fallbacks{0};
@@ -91,7 +92,7 @@ ThreadTelemetry::~ThreadTelemetry() {
 
 thread_local ThreadTelemetry g_thread_telemetry;
 thread_local std::vector<void*> g_temporary;
-// The third pointer buffer lets a full three-pass sort finish without a copy.
+// The second scratch buffer lets multi-pass radix writes finish in the caller array.
 thread_local std::vector<void*> g_temporary_result;
 thread_local std::vector<std::uint32_t> g_temporary_keys;
 thread_local std::vector<std::uint32_t> g_sorted_keys;
@@ -173,22 +174,21 @@ void SortPointers(void** begin, void** end) {
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
-    if (passes == kMaximumRadixPasses &&
+    if (passes > 1 &&
         count > g_temporary_result.size()) {
         g_temporary_result.resize(count);
     }
     void** source = begin;
-    void** destination = g_temporary.data();
-    if (passes == kMaximumRadixPasses) {
-        destination = g_temporary_result.data();
-    }
+    std::array<void**, 2> scratch{
+        g_temporary.data(), g_temporary_result.data()};
+    void** destination = scratch[0];
     std::uint32_t* source_keys = g_sorted_keys.data();
     std::uint32_t* destination_keys = g_temporary_keys.data();
     for (std::size_t pass = 0; pass < passes; ++pass) {
-        if (pass + 1 == passes && passes == kMaximumRadixPasses) {
-            destination = source == begin
-                ? g_temporary_result.data()
-                : begin;
+        if (pass + 1 == passes && pass != 0) {
+            destination = begin;
+        } else {
+            destination = scratch[pass % scratch.size()];
         }
         g_segment_offsets.fill(0);
         const std::size_t shift = active_segments[pass] * kSegmentBits;
@@ -221,6 +221,7 @@ void SortPointers(void** begin, void** end) {
     }
     if (source != begin) {
         std::copy(source, source + count, begin);
+        ++g_state.final_copies;
     }
 }
 
@@ -466,7 +467,8 @@ SortSnapshot TestGetSortSnapshot() {
 SortTestSnapshot TestGetSortTestSnapshot() {
     return SortTestSnapshot{
         g_state.radix_passes, g_state.radix_calls,
-        g_state.executed_passes, g_state.changed_bits, g_state.inversions};
+        g_state.executed_passes, g_state.changed_bits, g_state.inversions,
+        g_state.final_copies};
 }
 
 void TestResetSortTestRecorder() {
@@ -475,6 +477,7 @@ void TestResetSortTestRecorder() {
     g_state.executed_passes = 0;
     g_state.changed_bits = 0;
     g_state.inversions = 0;
+    g_state.final_copies = 0;
 }
 
 }  // namespace vic3::compute

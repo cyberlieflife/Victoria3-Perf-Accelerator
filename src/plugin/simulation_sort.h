@@ -32,6 +32,7 @@ struct SortTestSnapshot {
     std::uint64_t executed_passes = 0;
     std::uint64_t changed_bits = 0;
     std::uint64_t inversions = 0;
+    std::uint64_t final_copies = 0;
 };
 
 SortStatus InitializeSort(const SortConfig& config);
