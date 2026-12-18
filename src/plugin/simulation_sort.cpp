@@ -343,18 +343,6 @@ SortStatus InitializeSort(const SortConfig& config) {
     if (!config.enabled) {
         return g_state.status;
     }
-    if (g_temporary.capacity() < kMaxSortedElements) {
-        g_temporary.reserve(kMaxSortedElements);
-    }
-    if (g_temporary_result.capacity() < kMaxSortedElements) {
-        g_temporary_result.reserve(kMaxSortedElements);
-    }
-    if (g_temporary_keys.capacity() < kMaxSortedElements) {
-        g_temporary_keys.reserve(kMaxSortedElements);
-    }
-    if (g_sorted_keys.capacity() < kMaxSortedElements) {
-        g_sorted_keys.reserve(kMaxSortedElements);
-    }
     vic3::pe::ModuleInfo image{};
     if (!vic3::pe::InspectModule(GetModuleHandleW(nullptr), image) ||
         !IsSupportedBuild(image)) {
@@ -411,6 +399,13 @@ void TestSetSortWorkspaceBudget(std::size_t bytes) {
 
 void TestSetSortTelemetry(bool enabled) {
     g_state.config.telemetry_enabled = enabled;
+}
+
+bool TestSortWorkspaceWithinCapacity(std::size_t elements) {
+    return g_temporary.capacity() <= elements &&
+        g_temporary_result.capacity() <= elements &&
+        g_temporary_keys.capacity() <= elements &&
+        g_sorted_keys.capacity() <= elements;
 }
 
 void TestResetSortRecorder() {
