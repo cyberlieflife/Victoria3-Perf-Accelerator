@@ -1,0 +1,306 @@
+#include "plugin/simulation_sort.h"
+
+#include "common/function_hook.h"
+#include "common/pe_image.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <cstring>
+#include <vector>
+
+namespace vic3::compute {
+
+namespace {
+
+constexpr std::uint32_t kSortTargetRva = 0x1079DC0;
+constexpr std::uint32_t kBuildTimestamp = 0x6B0D428D;
+constexpr std::uint32_t kBuildImageSize = 0x612F000;
+constexpr std::uint32_t kBuildChecksum = 0x05FCB40A;
+constexpr std::size_t kSegmentBits = 11;
+constexpr std::size_t kSegmentCount = std::size_t{1} << kSegmentBits;
+constexpr std::size_t kSegmentMask = kSegmentCount - 1;
+constexpr std::uint32_t kMaxSortedElements = 1u << 20;
+constexpr std::size_t kRadixMinimumElements = 16384;
+constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
+constexpr std::array<std::uint8_t, 16> kSortFunctionPrefix{{
+    0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
+    0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48,
+}};
+
+using SortPointersFn = void*(WINAPI*)(void**, void**, std::uint64_t,
+                                      std::uint64_t, bool);
+
+struct State {
+    SortConfig config{};
+    SortStatus status{};
+    void* target = nullptr;
+    SortPointersFn original = nullptr;
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> elements{0};
+    std::atomic<std::uint64_t> fallbacks{0};
+    std::atomic<std::uint64_t> failures{0};
+    std::atomic<std::uint64_t> small_calls{0};
+    std::atomic<std::uint64_t> medium_calls{0};
+    std::atomic<std::uint64_t> large_calls{0};
+};
+
+State g_state{};
+vic3::hook::FunctionHookManager g_hook;
+thread_local std::vector<void*> g_temporary;
+thread_local std::array<std::uint32_t, kSegmentCount> g_segment_offsets{};
+std::atomic<std::size_t> g_workspace_budget{kDefaultWorkspaceBudget};
+
+bool IsSupportedBuild(const vic3::pe::ModuleInfo& image) {
+    return image.machine == IMAGE_FILE_MACHINE_AMD64 &&
+        image.timestamp == kBuildTimestamp &&
+        image.image_size == kBuildImageSize &&
+        image.checksum == kBuildChecksum;
+}
+
+bool ValidateSortTarget(const std::uint8_t* target) {
+    return target != nullptr &&
+        std::memcmp(target, kSortFunctionPrefix.data(),
+                    kSortFunctionPrefix.size()) == 0;
+}
+
+std::uint32_t SortKey(const void* value) {
+    std::uint32_t key = 0;
+    std::memcpy(&key, static_cast<const std::uint8_t*>(value) + 0x18,
+                sizeof(key));
+    return key;
+}
+
+void SortPointers(void** begin, void** end) {
+    const std::size_t count = static_cast<std::size_t>(end - begin);
+    if (count < 2) {
+        return;
+    }
+    if (count > g_temporary.size()) {
+        g_temporary.resize(count);
+    }
+    void** source = begin;
+    void** destination = g_temporary.data();
+    for (std::size_t pass = 0; pass < 3; ++pass) {
+        g_segment_offsets.fill(0);
+        const std::size_t shift = pass * kSegmentBits;
+        for (std::size_t index = 0; index < count; ++index) {
+            const std::size_t segment =
+                (SortKey(source[index]) >> shift) & kSegmentMask;
+            ++g_segment_offsets[segment];
+        }
+        std::size_t offset = 0;
+        for (std::uint32_t& segment : g_segment_offsets) {
+            const std::uint32_t segment_count = segment;
+            segment = static_cast<std::uint32_t>(offset);
+            offset += segment_count;
+        }
+        for (std::size_t index = 0; index < count; ++index) {
+            void* value = source[index];
+            const std::size_t segment =
+                (SortKey(value) >> shift) & kSegmentMask;
+            destination[g_segment_offsets[segment]++] = value;
+        }
+        std::swap(source, destination);
+    }
+    if (source != begin) {
+        std::copy(source, source + count, begin);
+    }
+}
+
+void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
+                      std::uint64_t capacity, bool flag) {
+    const std::size_t span =
+        begin != nullptr && end != nullptr && begin <= end
+            ? static_cast<std::size_t>(end - begin)
+            : 0;
+    const bool contiguous = begin != nullptr && end != nullptr &&
+        begin <= end && count == span;
+    const auto count_value = static_cast<std::uint64_t>(count);
+    const bool valid_layout =
+        contiguous && flag && capacity >= count_value &&
+        count <= kMaxSortedElements;
+    const std::size_t required_bytes =
+        count <= kMaxSortedElements
+            ? static_cast<std::size_t>(count) * sizeof(void*)
+            : SIZE_MAX;
+    g_state.calls.fetch_add(1, std::memory_order_relaxed);
+    if (flag && valid_layout) {
+        auto& bucket = count < kRadixMinimumElements
+            ? g_state.small_calls
+            : (count == kRadixMinimumElements
+                   ? g_state.medium_calls
+                   : g_state.large_calls);
+        bucket.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (!flag || count < kRadixMinimumElements ||
+        !valid_layout ||
+        required_bytes > g_workspace_budget.load(std::memory_order_relaxed)) {
+        g_state.fallbacks.fetch_add(1, std::memory_order_relaxed);
+        if (g_state.original == nullptr) {
+            g_state.failures.fetch_add(1, std::memory_order_relaxed);
+            return end;
+        }
+        return g_state.original(begin, end, count, capacity, flag);
+    }
+    g_state.elements.fetch_add(count, std::memory_order_relaxed);
+    SortPointers(begin, end);
+    return end;
+}
+
+}  // namespace
+
+bool StableSortPointersByOffset24(void* const* begin, void* const* end) {
+    if (begin == nullptr || end == nullptr || begin > end) {
+        return false;
+    }
+    const std::size_t count = static_cast<std::size_t>(end - begin);
+    if (count < 2) {
+        return true;
+    }
+    if (count > kMaxSortedElements ||
+        count * sizeof(void*) >
+            g_workspace_budget.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    if (count > g_temporary.size()) {
+        g_temporary.resize(count);
+    }
+    SortPointers(const_cast<void**>(begin), const_cast<void**>(end));
+    return true;
+}
+
+bool StableSortPointersByOffset24Reference(void** begin, void** end) {
+    if (begin == nullptr || end == nullptr || begin > end) {
+        return false;
+    }
+    std::stable_sort(begin, end,
+                     [](const void* left, const void* right) {
+                         return SortKey(left) < SortKey(right);
+                     });
+    return true;
+}
+
+std::size_t SortWorkspaceBytesForElements(std::size_t count) {
+    return count * sizeof(void*);
+}
+
+bool TestRunSortHook(void** begin, void** end, std::uint64_t count,
+                     std::uint64_t capacity, bool use_optimized,
+                     const void* original) {
+    if (original == nullptr) {
+        return false;
+    }
+    g_state.original = reinterpret_cast<SortPointersFn>(original);
+    HookSort(begin, end, count, capacity, use_optimized);
+    g_state.original = nullptr;
+    return true;
+}
+
+void TestSetSortOriginal(void* original) {
+    g_state.original = reinterpret_cast<SortPointersFn>(original);
+}
+
+SortStatus InitializeSort(const SortConfig& config) {
+    ShutdownSort();
+    g_state.config = config;
+    if (!config.enabled) {
+        return g_state.status;
+    }
+    if (g_temporary.capacity() < kRadixMinimumElements) {
+        g_temporary.reserve(kRadixMinimumElements);
+    }
+    vic3::pe::ModuleInfo image{};
+    if (!vic3::pe::InspectModule(GetModuleHandleW(nullptr), image) ||
+        !IsSupportedBuild(image)) {
+        g_state.status.supported_build = false;
+        return g_state.status;
+    }
+    g_state.status.supported_build = true;
+    const auto* target_bytes =
+        static_cast<const std::uint8_t*>(image.base) + kSortTargetRva;
+    if (!ValidateSortTarget(target_bytes)) {
+        return g_state.status;
+    }
+    g_state.target = const_cast<std::uint8_t*>(target_bytes);
+    if (!g_hook.Initialize() ||
+        !g_hook.Create(g_state.target, reinterpret_cast<void*>(&HookSort),
+                       reinterpret_cast<void**>(&g_state.original)) ||
+        !g_hook.Enable()) {
+        ShutdownSort();
+        return g_state.status;
+    }
+    g_state.status.installed = true;
+    g_state.status.initialized = true;
+    return g_state.status;
+}
+
+SortStatus GetSortStatus() {
+    return g_state.status;
+}
+
+SortSnapshot GetSortSnapshot() {
+    return SortSnapshot{
+        g_state.calls.load(std::memory_order_relaxed),
+        g_state.elements.load(std::memory_order_relaxed),
+        g_state.fallbacks.load(std::memory_order_relaxed),
+        g_state.failures.load(std::memory_order_relaxed),
+        g_state.small_calls.load(std::memory_order_relaxed),
+        g_state.medium_calls.load(std::memory_order_relaxed),
+        g_state.large_calls.load(std::memory_order_relaxed),
+    };
+}
+
+void ShutdownSort() {
+    g_hook.Uninstall();
+    g_state.target = nullptr;
+    g_state.original = nullptr;
+    g_state.status = {};
+    g_state.config = {};
+}
+
+void TestSetSortWorkspaceBudget(std::size_t bytes) {
+    g_workspace_budget.store(bytes, std::memory_order_relaxed);
+}
+
+void TestResetSortRecorder() {
+    g_state.calls.store(0, std::memory_order_relaxed);
+    g_state.elements.store(0, std::memory_order_relaxed);
+    g_state.fallbacks.store(0, std::memory_order_relaxed);
+    g_state.failures.store(0, std::memory_order_relaxed);
+    g_state.small_calls.store(0, std::memory_order_relaxed);
+    g_state.medium_calls.store(0, std::memory_order_relaxed);
+    g_state.large_calls.store(0, std::memory_order_relaxed);
+}
+
+void TestResetSortWorkspace() {
+    g_temporary.clear();
+    g_temporary.shrink_to_fit();
+    g_segment_offsets.fill(0);
+    g_workspace_budget.store(kDefaultWorkspaceBudget,
+                             std::memory_order_relaxed);
+}
+
+SortSnapshot TestGetSortSnapshot() {
+    return GetSortSnapshot();
+}
+
+}  // namespace vic3::compute
+
+extern "C" __declspec(dllexport) uint32_t WINAPI
+Vic3PerfGetSimulationSortFlags() {
+    const auto status = vic3::compute::GetSortStatus();
+    return (status.supported_build ? 1u : 0u) |
+        (status.initialized ? 2u : 0u) |
+        (status.installed ? 4u : 0u);
+}
+
+extern "C" __declspec(dllexport) void WINAPI
+Vic3PerfGetSimulationSortSnapshot(vic3::compute::SortSnapshot* snapshot) {
+    if (snapshot != nullptr) {
+        *snapshot = vic3::compute::GetSortSnapshot();
+    }
+}
