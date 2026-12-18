@@ -167,10 +167,12 @@ void SortPointers(void** begin, void** end) {
     }
     // The final pass has no later reader, so only prefix passes carry keys.
     const std::size_t keyed_passes = passes - 1;
+#ifdef VIC3_PERF_TESTING
     g_state.radix_passes = passes;
     ++g_state.radix_calls;
     g_state.executed_passes += passes;
     g_state.changed_bits = changed_bits;
+#endif
     if (count > g_temporary.size()) {
         g_temporary.resize(count);
     }
@@ -221,7 +223,9 @@ void SortPointers(void** begin, void** end) {
     }
     if (source != begin) {
         std::copy(source, source + count, begin);
+#ifdef VIC3_PERF_TESTING
         ++g_state.final_copies;
+#endif
     }
 }
 
