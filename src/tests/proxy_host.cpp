@@ -1,4 +1,6 @@
 #include "common/win32_utils.h"
+#include "plugin/simulation_compute.h"
+#include "plugin/simulation_sort.h"
 #include "plugin/telemetry.h"
 #include "vic3/zlib_observe.h"
 
@@ -89,6 +91,29 @@ bool ExerciseStartupFileApis(const std::wstring& directory) {
         first.ftLastWriteTime.dwLowDateTime != second.ftLastWriteTime.dwLowDateTime) {
         std::fprintf(stderr, "file metadata cache changed results: %u\n", GetLastError());
         return false;
+    }
+
+    const std::string narrow_version = [&]() {
+        char buffer[MAX_PATH]{};
+        const int length = WideCharToMultiByte(
+            CP_ACP, 0, version_path.c_str(), -1, buffer,
+            static_cast<int>(std::size(buffer)), nullptr, nullptr);
+        return length > 0 ? std::string(buffer) : std::string{};
+    }();
+    if (!narrow_version.empty()) {
+        const DWORD attributes = GetFileAttributesA(narrow_version.c_str());
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            std::fprintf(stderr, "ANSI metadata probe failed: %u\n", GetLastError());
+            return false;
+        }
+        HANDLE ansi_handle = CreateFileA(
+            narrow_version.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (ansi_handle == INVALID_HANDLE_VALUE) {
+            std::fprintf(stderr, "ANSI file open failed: %u\n", GetLastError());
+            return false;
+        }
+        CloseHandle(ansi_handle);
     }
 
     WIN32_FILE_ATTRIBUTE_DATA missing_first{};
@@ -241,8 +266,20 @@ bool CheckCompressionTelemetry() {
     return true;
 }
 
+struct WorkerProbeContext {
+    PCWSTR name = nullptr;
+    HANDLE done = nullptr;
+};
+
 DWORD WINAPI NamedWorkerProbeThread(void* parameter) {
-    SetThreadDescription(GetCurrentThread(), static_cast<PCWSTR>(parameter));
+    const auto* context = static_cast<const WorkerProbeContext*>(parameter);
+    SetThreadDescription(GetCurrentThread(), context->name);
+    volatile uint64_t accumulator = 0;
+    for (uint64_t index = 0; index < 50000000; ++index) {
+        accumulator += index ^ (index >> 3);
+    }
+    (void)accumulator;
+    SetEvent(context->done);
     return 0;
 }
 
@@ -284,15 +321,23 @@ bool CheckSchedulerTelemetry() {
         L"Task_BN 3",
         L"Task_Render",
     };
+    HANDLE done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (done == nullptr) {
+        return false;
+    }
     for (PCWSTR name : names) {
+        ResetEvent(done);
+        WorkerProbeContext context{name, done};
         HANDLE thread = CreateThread(
             nullptr, 0, &NamedWorkerProbeThread,
-            const_cast<wchar_t*>(name), 0, nullptr);
+            &context, 0, nullptr);
         if (thread != nullptr) {
-            WaitForSingleObject(thread, 1000);
+            WaitForSingleObject(done, 5000);
+            WaitForSingleObject(thread, 5000);
             CloseHandle(thread);
         }
     }
+    CloseHandle(done);
 
     std::printf("scheduler cap=%u created=%llu tasks=%llu named=%llu steered=%llu "
                 "last_cpu=%u normal=%llu/%llu low=%llu/%llu\n",
@@ -310,11 +355,28 @@ bool CheckSchedulerTelemetry() {
                 static_cast<unsigned long long>(get_counter(9)));
     std::printf("scheduler compact_group_landings=%llu\n",
                 static_cast<unsigned long long>(get_counter(10)));
+    std::printf("scheduler normal_priority_raised=%llu hard_affinity=%llu/%llu\n",
+                static_cast<unsigned long long>(get_counter(11)),
+                static_cast<unsigned long long>(get_counter(12)),
+                static_cast<unsigned long long>(get_counter(13)));
+    std::printf("scheduler core_class_affinity=%llu/%llu\n",
+                static_cast<unsigned long long>(get_counter(14)),
+                static_cast<unsigned long long>(get_counter(15)));
+    std::printf("scheduler task_cpu_threads=%llu task_cpu_ms=%llu task_cpu_avg_ms=%llu\n",
+                static_cast<unsigned long long>(get_counter(16)),
+                static_cast<unsigned long long>(get_counter(17)),
+                static_cast<unsigned long long>(get_counter(18)));
+    std::printf("scheduler task_execution=%llu/%llu\n",
+                static_cast<unsigned long long>(get_counter(19)),
+                static_cast<unsigned long long>(get_counter(20)));
     return get_counter(1) >= 4 && get_counter(2) >= 4 &&
            get_counter(3) >= 4 && get_counter(4) != 0 &&
            get_counter(5) >= 2 && get_counter(6) >= 2 &&
            get_counter(7) >= 2 && get_counter(8) >= 2 &&
-           get_counter(9) != 0;
+           get_counter(9) != 0 && get_counter(14) >= 4 &&
+           get_counter(15) == 0 && get_counter(16) >= 4 &&
+           get_counter(17) > 0 && get_counter(18) > 0 &&
+           get_counter(19) >= 4;
 }
 
 bool CheckCriticalSectionTune() {
@@ -352,6 +414,68 @@ bool CheckCriticalSectionTune() {
                 static_cast<unsigned long long>(before),
                 static_cast<unsigned long long>(after));
     return spin_count != 0 && (flags & 7u) == 7u && after > before;
+}
+
+bool CheckComputeTelemetry() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        return false;
+    }
+    using GetFlagsFn = uint32_t(WINAPI*)();
+    using GetHooksFn = uint32_t(WINAPI*)();
+    using GetTaskFn = void(WINAPI*)(uint32_t, vic3::compute::TaskSnapshot*);
+    const auto get_flags = reinterpret_cast<GetFlagsFn>(
+        GetProcAddress(plugin, "Vic3PerfGetComputeFlags"));
+    const auto get_hooks = reinterpret_cast<GetHooksFn>(
+        GetProcAddress(plugin, "Vic3PerfGetComputeInstalledHooks"));
+    const auto get_task = reinterpret_cast<GetTaskFn>(
+        GetProcAddress(plugin, "Vic3PerfGetComputeTaskSnapshot"));
+    if (get_flags == nullptr || get_hooks == nullptr || get_task == nullptr) {
+        return false;
+    }
+    vic3::compute::TaskSnapshot snapshot{};
+    get_task(1, &snapshot);
+    if (get_hooks() == 1) {
+        std::fputs("compute timing is unsupported on the test host\n", stderr);
+    }
+    std::printf("compute flags=%u hooks=%u calls=%llu max_ns=%llu\n",
+                get_flags(), get_hooks(),
+                static_cast<unsigned long long>(snapshot.calls),
+                static_cast<unsigned long long>(snapshot.max_ns));
+    const uint32_t flags = get_flags();
+    return (flags & 1u) == 0 ||
+        ((flags & 2u) != 0 && get_hooks() == 7 && snapshot.calls > 0);
+}
+
+bool CheckSortTelemetry() {
+    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
+    if (plugin == nullptr) {
+        return false;
+    }
+    using GetFlagsFn = uint32_t(WINAPI*)();
+    using GetSnapshotFn = void(WINAPI*)(vic3::compute::SortSnapshot*);
+    const auto get_flags = reinterpret_cast<GetFlagsFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSimulationSortFlags"));
+    const auto get_snapshot = reinterpret_cast<GetSnapshotFn>(
+        GetProcAddress(plugin, "Vic3PerfGetSimulationSortSnapshot"));
+    if (get_flags == nullptr || get_snapshot == nullptr) {
+        return false;
+    }
+    vic3::compute::SortSnapshot snapshot{};
+    get_snapshot(&snapshot);
+    std::printf("simulation sort flags=%u calls=%llu elements=%llu "
+                "fallbacks=%llu failures=%llu small=%llu medium=%llu "
+                "large=%llu\n",
+                get_flags(),
+                static_cast<unsigned long long>(snapshot.calls),
+                static_cast<unsigned long long>(snapshot.elements),
+                static_cast<unsigned long long>(snapshot.fallbacks),
+                static_cast<unsigned long long>(snapshot.failures),
+                static_cast<unsigned long long>(snapshot.small_calls),
+                static_cast<unsigned long long>(snapshot.medium_calls),
+                static_cast<unsigned long long>(snapshot.large_calls));
+    const uint32_t flags = get_flags();
+    return (flags & 1u) == 0 || (flags & 4u) != 0;
 }
 
 }  // namespace
@@ -399,6 +523,12 @@ int wmain() {
             }
             if (!CheckCriticalSectionTune()) {
                 return 9;
+            }
+            if (!CheckComputeTelemetry()) {
+                return 10;
+            }
+            if (!CheckSortTelemetry()) {
+                return 11;
             }
             std::puts("proxy host loaded the Victoria 3 accelerator");
             return 0;
