@@ -262,18 +262,24 @@ def compare_compute(
 
     compute: dict[str, tuple[int, int]] = {}
     with compute_dump.open("r", encoding="utf-8-sig", newline="") as stream:
-        for row in csv.DictReader(stream):
+        required = {"task", "calls", "total_ns", "max_ns"}
+        reader = csv.DictReader(stream)
+        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+            raise ValueError(f"missing compute columns: {sorted(required)}")
+        for row in reader:
             compute[row["task"]] = (
                 int(row["calls"]),
                 int(row["total_ns"]),
+                int(row["max_ns"]),
             )
 
-    print("task\tbaseline_ms\tcandidate_ms\tdelta_ms\thook_calls\thook_ms")
+    print("task\tbaseline_ms\tcandidate_ms\tdelta_ms\thook_calls\thook_ms\thook_max_ms")
     for task in sorted(old, key=old.get, reverse=True):
-        calls, nanoseconds = compute.get(task, (0, 0))
+        calls, nanoseconds, maximum = compute.get(task, (0, 0, 0))
         print(
             f"{task}\t{old[task]}\t{new[task]}\t{new[task] - old[task]:+d}"
             f"\t{calls}\t{nanoseconds / 1_000_000:.3f}"
+            f"\t{maximum / 1_000_000:.3f}"
         )
     return 0
 

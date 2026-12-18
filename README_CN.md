@@ -96,6 +96,8 @@ zlib-ng 路径必须设置 `canary = 1`，压缩流仅接受级别与 `canary_le
 
 `[simulation] stable_sort = 1` 开启默认关闭的稳定指针排序实验。
 `[simulation] compute_timing = 1` 只记录已校验模拟任务的耗时，不改变任务结果。
+配合 `tools\ticktask_report.py --compute-dump` 可以把 TickTask CSV 与插件任务计时
+合并，输出调用次数、累计钩子耗时和最长单次调用。
 
 ## 验证
 

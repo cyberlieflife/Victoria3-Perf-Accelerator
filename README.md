@@ -118,7 +118,8 @@ accepts validated zlib 1.2.11 decompression streams. `bridge_deflate` and
 
 `[simulation] stable_sort = 1` enables the default-off stable pointer-sort experiment.
 `[simulation] compute_timing = 1` records the validated simulation task timings without
-changing their results.
+changing their results. `tools\ticktask_report.py --compute-dump` joins the task timing
+CSV with the plugin dump and reports calls, accumulated hook time, and the longest call.
 
 `[process] critical_section_spin_count` controls the initialization-time spin budget.
 The default is `8192`; `0` preserves the Windows default.
