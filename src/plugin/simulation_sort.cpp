@@ -25,6 +25,7 @@ constexpr std::size_t kSegmentCount = std::size_t{1} << kSegmentBits;
 constexpr std::size_t kSegmentMask = kSegmentCount - 1;
 constexpr std::uint32_t kMaxSortedElements = 1u << 20;
 constexpr std::size_t kRadixMinimumElements = 16384;
+constexpr std::size_t kLargeSortedElements = 65536;
 constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
 constexpr std::array<std::uint8_t, 16> kSortFunctionPrefix{{
     0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
@@ -131,7 +132,7 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
     if (flag && valid_layout) {
         auto& bucket = count < kRadixMinimumElements
             ? g_state.small_calls
-            : (count == kRadixMinimumElements
+            : (count < kLargeSortedElements
                    ? g_state.medium_calls
                    : g_state.large_calls);
         bucket.fetch_add(1, std::memory_order_relaxed);
