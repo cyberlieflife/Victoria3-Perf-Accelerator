@@ -25,7 +25,9 @@ struct Config {
 
 struct Status {
     bool file_attribute_hook = false;
+    bool file_attribute_a_hook = false;
     bool create_file_hook = false;
+    bool create_file_a_hook = false;
     bool find_first_file_hook = false;
     bool find_first_file_ex_hook = false;
     bool find_next_file_hook = false;
