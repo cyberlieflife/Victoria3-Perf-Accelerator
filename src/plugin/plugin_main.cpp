@@ -5,6 +5,8 @@
 #include "plugin/telemetry.h"
 #include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
+#include "plugin/simulation_compute.h"
+#include "plugin/simulation_sort.h"
 #include "plugin/task_scheduler.h"
 #include "plugin/startup_vfs.h"
 #include "vic3/zlib_observe.h"
@@ -180,6 +182,14 @@ void InitializePlugin() {
         ProfileBool(ini_path, L"process", L"main_thread_p_core", false);
     process_config.boost_main_thread_priority =
         ProfileBool(ini_path, L"process", L"main_thread_above_normal", false);
+    process_config.hard_affinity =
+        ProfileBool(ini_path, L"process", L"hard_affinity", false);
+    process_config.core_class_affinity =
+        ProfileBool(ini_path, L"process", L"core_class_affinity", true);
+    process_config.tune_task_execution =
+        ProfileBool(ini_path, L"process", L"tune_task_execution", true);
+    process_config.boost_normal_task_priority =
+        ProfileBool(ini_path, L"process", L"normal_thread_above_normal", false);
     process_config.worker_thread_limit =
         ProfileUInt(ini_path, L"process", L"worker_thread_cap", 0);
     process_config.normal_task_thread_limit =
@@ -188,12 +198,16 @@ void InitializePlugin() {
         ProfileUInt(ini_path, L"process", L"low_priority_task_threads", 0);
     process_config.compact_normal_groups_per_core =
         ProfileUInt(ini_path, L"process", L"compact_task_groups_per_core", 0);
+    process_config.normal_task_spill_threshold =
+        ProfileUInt(ini_path, L"process", L"normal_task_spill_threshold", 0);
     const DWORD host_main_thread_id = ResolveHostMainThreadId(g_main_thread_id);
     const auto process_status = vic3::process::Initialize(process_config, host_main_thread_id);
     vic3::logging::WriteFormat(
         "INFO", "process timer=%u power=%u main_steered=%u ideal_cpu=%u "
                 "requested_tasks=%u derived_tasks=%u normal_tasks=%u "
-                "low_priority_tasks=%u compact_groups=%u topology=%s",
+                "low_priority_tasks=%u compact_groups=%u normal_spill=%u "
+                "core_class_affinity=%u hard_affinity=%u normal_boost=%u "
+                "task_execution=%u topology=%s",
         process_status.timer_resolution_set, process_status.power_throttling_disabled,
         process_status.main_thread_steered, process_status.ideal_processor,
         process_config.worker_thread_limit,
@@ -201,6 +215,11 @@ void InitializePlugin() {
         process_status.normal_task_thread_limit,
         process_status.low_priority_task_thread_limit,
         process_config.compact_normal_groups_per_core,
+        process_status.normal_task_spill_threshold,
+        process_status.core_class_affinity,
+        process_status.hard_affinity,
+        process_status.normal_task_priority_boosted,
+        process_status.task_execution_tuned,
         process_status.topology_summary.c_str());
 
     vic3::sync::Config sync_config{};
@@ -226,19 +245,32 @@ void InitializePlugin() {
         process_status.low_priority_task_thread_limit;
     scheduler_config.compact_thread_groups_per_core =
         process_config.compact_normal_groups_per_core;
+    scheduler_config.normal_spill_threshold =
+        process_config.normal_task_spill_threshold;
+    scheduler_config.boost_normal_priority =
+        process_config.boost_normal_task_priority;
+    scheduler_config.hard_affinity = process_config.hard_affinity;
+    scheduler_config.core_class_affinity = process_config.core_class_affinity;
+    scheduler_config.tune_task_execution = process_config.tune_task_execution;
     scheduler_config.lower_background_priority =
         ProfileBool(ini_path, L"process", L"lower_background_priority", true);
     const auto scheduler_status = vic3::scheduler::Initialize(scheduler_config);
     vic3::logging::WriteFormat(
         "INFO", "scheduler initialized=%u create_hook=%u description_hook=%u "
                 "normal_tasks=%u low_priority_tasks=%u compact_groups=%u "
-                "steer=%u lower_bg=%u",
+                "normal_spill=%u steer=%u lower_bg=%u normal_boost=%u "
+                "core_class_affinity=%u hard_affinity=%u task_execution=%u",
         scheduler_status.initialized, scheduler_status.create_thread_hooked,
         scheduler_status.set_description_hooked,
         scheduler_config.normal_threads, scheduler_config.low_priority_threads,
         scheduler_config.compact_thread_groups_per_core,
+        scheduler_config.normal_spill_threshold,
         scheduler_config.steer_workers,
-        scheduler_config.lower_background_priority);
+        scheduler_config.lower_background_priority,
+        scheduler_config.boost_normal_priority,
+        scheduler_config.core_class_affinity,
+        scheduler_config.hard_affinity,
+        scheduler_config.tune_task_execution);
 
     vic3::vfs::Config vfs_config{};
     vfs_config.file_attribute_cache =
@@ -263,8 +295,10 @@ void InitializePlugin() {
     vfs_config.roots = roots;
     const auto vfs_status = vic3::vfs::Initialize(vfs_config);
     vic3::logging::WriteFormat(
-        "INFO", "vfs attributes=%u sequential=%u find=%u find_ex=%u next=%u close=%u roots=%zu window_ms=%u",
-        vfs_status.file_attribute_hook, vfs_status.create_file_hook,
+        "INFO", "vfs attributes=%u attributes_a=%u sequential=%u sequential_a=%u "
+                "find=%u find_ex=%u next=%u close=%u roots=%zu window_ms=%u",
+        vfs_status.file_attribute_hook, vfs_status.file_attribute_a_hook,
+        vfs_status.create_file_hook, vfs_status.create_file_a_hook,
         vfs_status.find_first_file_hook, vfs_status.find_first_file_ex_hook,
         vfs_status.find_next_file_hook, vfs_status.find_close_hook,
         vfs_status.roots, vfs_status.active_window_ms);
@@ -278,16 +312,41 @@ void InitializePlugin() {
         ProfileBool(ini_path, L"compression", L"canary", false);
     const int canary_level =
         ProfileInt(ini_path, L"compression", L"canary_level", -1);
-    const auto compression_mode = canary_compression
+    vic3::zlib::Config compression_config{};
+    compression_config.mode = canary_compression
         ? vic3::zlib::Mode::canary
         : (observe_compression ? vic3::zlib::Mode::observe : vic3::zlib::Mode::disabled);
+    compression_config.canary_level = canary_level;
+    compression_config.bridge_deflate =
+        ProfileBool(ini_path, L"compression", L"bridge_deflate", true);
+    compression_config.bridge_inflate =
+        ProfileBool(ini_path, L"compression", L"bridge_inflate", true);
     const auto compression_status =
-        vic3::zlib::StartBridge(GetModuleHandleW(nullptr), compression_mode,
-                                canary_level);
+        vic3::zlib::StartBridge(GetModuleHandleW(nullptr), compression_config);
     vic3::logging::WriteFormat(
-        "INFO", "compression mode=%u level=%d resolved=%u installed=%u",
+        "INFO", "compression mode=%u level=%d deflate=%u inflate=%u "
+                "resolved=%u installed=%u",
         static_cast<unsigned>(compression_status.mode), canary_level,
+        compression_status.deflate_bridged, compression_status.inflate_bridged,
         compression_status.resolved, compression_status.installed);
+
+    vic3::compute::Config compute_config{};
+    compute_config.enabled =
+        ProfileBool(ini_path, L"simulation", L"compute_timing", false);
+    const auto compute_status = vic3::compute::Initialize(compute_config);
+    vic3::logging::WriteFormat(
+        "INFO", "compute timing=%u supported=%u initialized=%u hooks=%u",
+        compute_config.enabled, compute_status.supported_build,
+        compute_status.initialized, compute_status.installed_hooks);
+
+    vic3::compute::SortConfig sort_config{};
+    sort_config.enabled =
+        ProfileBool(ini_path, L"simulation", L"stable_sort", false);
+    const auto sort_status = vic3::compute::InitializeSort(sort_config);
+    vic3::logging::WriteFormat(
+        "INFO", "simulation sort=%u supported=%u initialized=%u installed=%u",
+        sort_config.enabled, sort_status.supported_build,
+        sort_status.initialized, sort_status.installed);
 
     const bool observe_sync =
         ProfileBool(ini_path, L"telemetry", L"sync_counters", false);
@@ -318,6 +377,8 @@ void ShutdownPlugin() {
         vic3::logging::Shutdown();
         return;
     }
+    const std::wstring plugin_directory =
+        vic3::win32::GetModuleDirectory(g_module);
     if (g_telemetry_thread != nullptr) {
         SetEvent(g_stop_event);
         WaitForSingleObject(g_telemetry_thread, 5000);
@@ -325,9 +386,16 @@ void ShutdownPlugin() {
         g_telemetry_thread = nullptr;
     }
     const auto scheduler_status = vic3::scheduler::GetStatus();
+    const auto compute_status = vic3::compute::GetStatus();
+    const auto sort_status = vic3::compute::GetSortStatus();
+    const auto sort_snapshot = vic3::compute::GetSortSnapshot();
     vic3::logging::WriteFormat(
         "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
-                "normal=%u/%u low=%u/%u priority_lowered=%u",
+                "normal=%u/%u low=%u/%u priority_lowered=%u "
+                "normal_raised=%llu core_class_affinity=%llu/%llu "
+                "hard_affinity=%llu/%llu task_cpu_threads=%llu "
+                "task_cpu_ms=%llu task_cpu_avg_ms=%llu "
+                "task_execution=%llu/%llu",
         static_cast<unsigned long long>(scheduler_status.created_threads),
         static_cast<unsigned long long>(scheduler_status.engine_task_threads),
         static_cast<unsigned long long>(scheduler_status.named_worker_threads),
@@ -336,7 +404,48 @@ void ShutdownPlugin() {
         scheduler_status.normal_task_threads,
         scheduler_status.low_priority_task_steered,
         scheduler_status.low_priority_task_threads,
-        scheduler_status.background_priority_lowered);
+        scheduler_status.background_priority_lowered,
+        static_cast<unsigned long long>(scheduler_status.normal_priority_raised),
+        static_cast<unsigned long long>(scheduler_status.core_class_affinity_applied),
+        static_cast<unsigned long long>(scheduler_status.core_class_affinity_failures),
+        static_cast<unsigned long long>(scheduler_status.hard_affinity_applied),
+        static_cast<unsigned long long>(scheduler_status.hard_affinity_failures),
+        static_cast<unsigned long long>(
+            vic3::scheduler::GetTaskCpuSnapshot().tracked_threads),
+        static_cast<unsigned long long>(
+            vic3::scheduler::GetTaskCpuSnapshot().total_ms),
+        static_cast<unsigned long long>(
+            vic3::scheduler::GetTaskCpuSnapshot().average_ms),
+        static_cast<unsigned long long>(scheduler_status.task_execution_tuned),
+        static_cast<unsigned long long>(scheduler_status.task_execution_failures));
+    vic3::logging::WriteFormat(
+        "INFO", "compute totals supported=%u initialized=%u hooks=%u calls=%llu ns=%llu",
+        compute_status.supported_build, compute_status.initialized,
+        compute_status.installed_hooks,
+        static_cast<unsigned long long>(vic3::compute::GetTotalCalls()),
+        static_cast<unsigned long long>(vic3::compute::GetTotalNanoseconds()));
+    if (compute_status.initialized) {
+        const std::wstring compute_path =
+            vic3::win32::JoinPath(plugin_directory, L"vic3_compute_timings.csv");
+        if (!vic3::compute::WriteSnapshot(compute_path.c_str())) {
+            vic3::logging::WriteFormat(
+                "ERROR", "compute timing dump failed path=%ls", compute_path.c_str());
+        }
+    }
+    vic3::logging::WriteFormat(
+        "INFO", "simulation sort supported=%u installed=%u calls=%llu "
+                "elements=%llu fallbacks=%llu failures=%llu "
+                "small=%llu medium=%llu large=%llu",
+        sort_status.supported_build, sort_status.installed,
+        static_cast<unsigned long long>(sort_snapshot.calls),
+        static_cast<unsigned long long>(sort_snapshot.elements),
+        static_cast<unsigned long long>(sort_snapshot.fallbacks),
+        static_cast<unsigned long long>(sort_snapshot.failures),
+        static_cast<unsigned long long>(sort_snapshot.small_calls),
+        static_cast<unsigned long long>(sort_snapshot.medium_calls),
+        static_cast<unsigned long long>(sort_snapshot.large_calls));
+    vic3::compute::ShutdownSort();
+    vic3::compute::Shutdown();
     vic3::zlib::StopBridge();
     g_sync_hooks.Uninstall();
     vic3::sync::Shutdown();
@@ -360,14 +469,23 @@ DWORD WINAPI SchedulerTotalsThread(void*) {
     const auto status = vic3::scheduler::GetStatus();
     vic3::logging::WriteFormat(
         "INFO", "scheduler totals created=%llu tasks=%llu named=%llu steered=%llu "
-                "normal=%u/%u low=%u/%u priority_lowered=%u",
+                "normal=%u/%u low=%u/%u priority_lowered=%u "
+                "normal_raised=%llu core_class_affinity=%llu/%llu "
+                "hard_affinity=%llu/%llu task_execution=%llu/%llu",
         static_cast<unsigned long long>(status.created_threads),
         static_cast<unsigned long long>(status.engine_task_threads),
         static_cast<unsigned long long>(status.named_worker_threads),
         static_cast<unsigned long long>(status.worker_threads_steered),
         status.normal_task_steered, status.normal_task_threads,
         status.low_priority_task_steered, status.low_priority_task_threads,
-        status.background_priority_lowered);
+        status.background_priority_lowered,
+        static_cast<unsigned long long>(status.normal_priority_raised),
+        static_cast<unsigned long long>(status.core_class_affinity_applied),
+        static_cast<unsigned long long>(status.core_class_affinity_failures),
+        static_cast<unsigned long long>(status.hard_affinity_applied),
+        static_cast<unsigned long long>(status.hard_affinity_failures),
+        static_cast<unsigned long long>(status.task_execution_tuned),
+        static_cast<unsigned long long>(status.task_execution_failures));
     return 0;
 }
 

@@ -46,7 +46,7 @@ cl /nologo /O2 /W0 /MT /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /DW
 if errorlevel 1 exit /b 1
 
 echo [build] victoria3 module
-cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\task_scheduler.cpp src\plugin\startup_vfs.cpp src\plugin\telemetry.cpp src\plugin\critical_section_tune.cpp src\common\cpu_topology.cpp src\common\function_hook.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp %COMMON% %MINHOOK_OBJ% %ZLIB_OBJ% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib user32.lib
+cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /Fo"%OBJ%\\" /LD src\plugin\plugin_main.cpp src\plugin\process_tune.cpp src\plugin\task_scheduler.cpp src\plugin\startup_vfs.cpp src\plugin\telemetry.cpp src\plugin\critical_section_tune.cpp src\plugin\simulation_compute.cpp src\plugin\simulation_sort.cpp src\common\cpu_topology.cpp src\common\function_hook.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp %COMMON% %MINHOOK_OBJ% %ZLIB_OBJ% /Fe"%OUT%\plugins\vic3_perf_accel.dll" /link /NOIMPLIB /NOEXP advapi32.lib psapi.lib shell32.lib ole32.lib winmm.lib user32.lib
 if errorlevel 1 exit /b 1
 
 echo [build] version proxy
@@ -60,7 +60,7 @@ if errorlevel 1 exit /b 1
 echo [build] tests
 cl /nologo /O2 /W0 /MT /D_CRT_SECURE_NO_WARNINGS /D_CRT_NONSTDC_NO_DEPRECATE /I "%LEGACY_ZLIB_DIR%" /c /Fo"%OBJ%\zlib-legacy\\" %LEGACY_ZLIB_SOURCES%
 if errorlevel 1 exit /b 1
-cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /I "%LEGACY_ZLIB_DIR%" /DVIC3_PERF_TESTING /Fo"%OBJ%\\" src\tests\tests_main.cpp src\tests\zlib_legacy.cpp src\plugin\process_tune.cpp src\plugin\task_scheduler.cpp src\plugin\critical_section_tune.cpp src\common\iat_hook.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp src\common\cpu_topology.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\function_hook.cpp %MINHOOK_OBJ% %ZLIB_OBJ% %LEGACY_ZLIB_OBJ% /Fe"%OUT%\vic3_perf_tests.exe" /link /NOIMPLIB /NOEXP winmm.lib
+cl %CXXFLAGS% %HOOKFLAGS% %ZLIBFLAGS% /I "%LEGACY_ZLIB_DIR%" /DVIC3_PERF_TESTING /Fo"%OBJ%\\" src\tests\tests_main.cpp src\tests\zlib_legacy.cpp src\plugin\process_tune.cpp src\plugin\task_scheduler.cpp src\plugin\critical_section_tune.cpp src\plugin\simulation_compute.cpp src\plugin\simulation_sort.cpp src\common\iat_hook.cpp src\vic3\zlib_resolver.cpp src\vic3\zlib_observe.cpp src\common\cpu_topology.cpp src\common\pe_image.cpp src\common\pattern_scan.cpp src\common\function_hook.cpp %MINHOOK_OBJ% %ZLIB_OBJ% %LEGACY_ZLIB_OBJ% /Fe"%OUT%\vic3_perf_tests.exe" /link /NOIMPLIB /NOEXP winmm.lib
 if errorlevel 1 exit /b 1
 cl %CXXFLAGS% %ZLIBFLAGS% /Fo"%OBJ%\\" src\tests\proxy_host.cpp src\common\win32_utils.cpp /Fe"%OUT%\victoria3.exe" /link version.lib
 if errorlevel 1 exit /b 1

@@ -17,7 +17,9 @@ namespace {
 
 const std::set<std::string> kInterestingImports = {
     "CreateFileW",
+    "CreateFileA",
     "GetFileAttributesExW",
+    "GetFileAttributesA",
     "FindFirstFileW",
     "FindFirstFileExW",
     "FindNextFileW",
@@ -84,6 +86,14 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
     const auto read = [bytes](unsigned offset, auto& value) {
         std::memcpy(&value, bytes + offset, sizeof(value));
     };
+    constexpr unsigned char sort_prefix[] = {
+        0x48, 0x89, 0x5C, 0x24, 0x18, 0x4C, 0x89, 0x4C,
+        0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x48,
+    };
+    if (std::memcmp(bytes + 0x1079DC0, sort_prefix, sizeof(sort_prefix)) != 0) {
+        return false;
+    }
+    std::puts("StablePointerSort candidate_rva=0x1079DC0");
     for (const auto& task : tasks) {
         // Follow the MSVC complete object locator in the pinned file layout.
         const unsigned table = task.table - 0x1800;
