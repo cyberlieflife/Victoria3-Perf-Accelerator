@@ -18,6 +18,8 @@ ship as a separate mod.
   retaining successful enumeration handles.
 - Complete `FindFirstFileW` and `FindFirstFileExW` traversals are replayed from an
   in-memory directory index on repeated startup scans.
+- Directory listing writes reclaim expired entries only when the same query expires
+  or the cache reaches its entry budget.
 - Basic `FindFirstFileExW` queries use `FIND_FIRST_EX_LARGE_FETCH` during the startup
   window.
 - The process requests a 1 ms timer period and disables Windows execution-speed

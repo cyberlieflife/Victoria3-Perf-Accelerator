@@ -281,16 +281,23 @@ void StoreDirectoryListing(const DirectoryKey& key,
     }
 
     std::unique_lock lock(g_directory_lock);
-    RemoveExpiredDirectoryListings(now);
-    const auto existing = g_directory_listings.find(key);
+    auto existing = g_directory_listings.find(key);
     if (existing != g_directory_listings.end()) {
         g_cached_directory_entry_count -= existing->second.listing->entries.size();
+        const bool expired = existing->second.expires_at <= now;
         g_directory_listings.erase(existing);
+        if (expired) {
+            RemoveExpiredDirectoryListings(now);
+        }
     }
     if (g_cached_directory_entry_count + listing->entries.size() >
         g_max_cached_directory_entries) {
-        g_directory_listings.clear();
-        g_cached_directory_entry_count = 0;
+        RemoveExpiredDirectoryListings(now);
+        if (g_cached_directory_entry_count + listing->entries.size() >
+            g_max_cached_directory_entries) {
+            g_directory_listings.clear();
+            g_cached_directory_entry_count = 0;
+        }
     }
     if (listing->entries.size() > g_max_cached_directory_entries) {
         telemetry::RecordDirectoryListingFallback();
@@ -667,6 +674,39 @@ BOOL WINAPI HookFindClose(HANDLE handle) {
 }
 
 }  // namespace
+
+ListingStoreSnapshot TestStoreDirectoryListings(
+    size_t listing_count, size_t entries_per_listing,
+    size_t max_cached_entries, uint32_t ttl_ms) {
+    const size_t previous_max_entries = g_max_cached_directory_entries;
+    const uint32_t previous_ttl_ms = g_cache_ttl_ms;
+    g_max_cached_directory_entries = max_cached_entries;
+    g_cache_ttl_ms = ttl_ms;
+    g_cached_directory_entry_count = 0;
+    g_directory_listings.clear();
+    for (size_t index = 0; index < listing_count; ++index) {
+        auto listing = std::make_shared<DirectoryListing>();
+        listing->entries.resize(entries_per_listing);
+        DirectoryKey key{L'T', 0, 0, std::to_wstring(index)};
+        StoreDirectoryListing(key, std::move(listing), 1);
+    }
+    if (ttl_ms == 0 && listing_count > 1) {
+        auto listing = std::make_shared<DirectoryListing>();
+        listing->entries.resize(entries_per_listing);
+        StoreDirectoryListing(
+            DirectoryKey{L'T', 0, 0, L"0"}, std::move(listing), 2);
+    }
+    const ListingStoreSnapshot snapshot{
+        g_cached_directory_entry_count,
+        listing_count * entries_per_listing -
+            g_cached_directory_entry_count,
+    };
+    g_directory_listings.clear();
+    g_cached_directory_entry_count = 0;
+    g_max_cached_directory_entries = previous_max_entries;
+    g_cache_ttl_ms = previous_ttl_ms;
+    return snapshot;
+}
 
 Status Initialize(const Config& config) {
     Status status{};

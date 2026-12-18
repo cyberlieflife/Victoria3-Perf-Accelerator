@@ -36,6 +36,15 @@ struct Status {
     size_t roots = 0;
 };
 
+struct ListingStoreSnapshot {
+    size_t cached_entries = 0;
+    size_t evicted_entries = 0;
+};
+
+ListingStoreSnapshot TestStoreDirectoryListings(
+    size_t listing_count, size_t entries_per_listing,
+    size_t max_cached_entries, uint32_t ttl_ms);
+
 Status Initialize(const Config& config);
 
 void Shutdown();

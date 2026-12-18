@@ -7,6 +7,7 @@
 #include "plugin/process_tune.h"
 #include "plugin/simulation_compute.h"
 #include "plugin/simulation_sort.h"
+#include "plugin/startup_vfs.h"
 #include "plugin/task_scheduler.h"
 #include "tests/zlib_legacy.h"
 #include "vic3/zlib_observe.h"
@@ -637,6 +638,27 @@ void TestSimulationSortScaling() {
         }, false);
 }
 
+void TestDirectoryListingStoreBudget() {
+    const auto normal = vic3::vfs::TestStoreDirectoryListings(
+        1000, 8, 100000, 5000);
+    Expect(normal.cached_entries == 8000,
+           "directory listing stores retain live entries");
+    Expect(normal.evicted_entries == 0,
+           "directory listing stores avoid a full cache scan below budget");
+    const auto expired = vic3::vfs::TestStoreDirectoryListings(
+        2, 8, 100000, 0);
+    Expect(expired.cached_entries == 8,
+           "directory listing stores keep the refreshed key after expiry");
+    Expect(expired.evicted_entries > 0,
+           "directory listing stores reclaim expired entries when a key is reused");
+    const auto capped = vic3::vfs::TestStoreDirectoryListings(
+        1000, 8, 2048, 5000);
+    Expect(capped.cached_entries <= 2048,
+           "directory listing stores trim the cache at its entry budget");
+    Expect(capped.evicted_entries > 0,
+           "directory listing stores report budget evictions");
+}
+
 void TestVictoriaZlibBridge() {
     const wchar_t* executable =
         L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
@@ -911,6 +933,7 @@ int wmain() {
     TestComputeFunctionForwarding();
     TestSimulationSort();
     TestSimulationSortScaling();
+    TestDirectoryListingStoreBudget();
     TestVictoriaZlibBridge();
     TestLegacyInflateOfZlibNg();
     TestRealVictoriaSavePath();
