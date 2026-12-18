@@ -775,6 +775,16 @@ void TestSimulationSort() {
            "simulation sort hook leaves small arrays on the original path");
     const std::size_t workspace_bytes =
         vic3::compute::SortWorkspaceBytesForElements(pointers.size());
+    const auto element_bytes_snapshot =
+        [](std::size_t count) {
+            return count * sizeof(void*) * 3 +
+                count * sizeof(std::uint32_t) * 2 +
+                2048 * sizeof(std::uint32_t);
+        };
+    Expect(workspace_bytes > pointers.size() * sizeof(void*) * 3 &&
+               workspace_bytes ==
+                   element_bytes_snapshot(pointers.size()),
+           "simulation sort accounts for pointer, key, and segment buffers");
     vic3::compute::TestResetSortRecorder();
     vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes / 2);
     Expect(vic3::compute::TestRunSortHook(
