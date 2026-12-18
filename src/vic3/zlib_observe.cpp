@@ -57,6 +57,8 @@ using InflateEndFn = int (*)(void*);
 vic3::hook::FunctionHookManager g_hooks;
 Mode g_mode = Mode::disabled;
 int g_canary_level = -1;
+bool g_bridge_deflate = true;
+bool g_bridge_inflate = true;
 std::mutex g_native_streams_mutex;
 std::unordered_map<void*, std::shared_ptr<NativeAdapter>> g_native_streams;
 DeflateInit2Fn g_original_init2 = nullptr;
@@ -167,7 +169,7 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
         g_first_window_bits.store(window_bits, std::memory_order_relaxed);
         g_first_strategy.store(strategy, std::memory_order_relaxed);
     }
-    if (g_mode == Mode::canary && level == g_canary_level &&
+    if (g_mode == Mode::canary && g_bridge_deflate && level == g_canary_level &&
         stream != nullptr && version != nullptr &&
         std::strcmp(version, "1.2.11") == 0 &&
         stream_size == 0x58) {
@@ -183,7 +185,7 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
         }
         return result;
     }
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_deflate) {
         RecordFallback();
     }
     return g_original_init2(stream, level, method, window_bits, mem_level,
@@ -192,7 +194,7 @@ int HookDeflateInit2(void* stream, int level, int method, int window_bits,
 
 int HookDeflate(void* stream, int flush) {
     g_deflate_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_deflate) {
         if (const auto adapter = FindNativeStream(stream)) {
             g_native_deflate_calls.fetch_add(1, std::memory_order_relaxed);
             auto& game = *static_cast<GameStream*>(stream);
@@ -209,7 +211,7 @@ int HookDeflate(void* stream, int flush) {
 
 int HookDeflateReset(void* stream) {
     g_reset_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_deflate) {
         if (const auto adapter = FindNativeStream(stream)) {
             g_native_reset_calls.fetch_add(1, std::memory_order_relaxed);
             return zng_deflateReset(&adapter->stream);
@@ -221,7 +223,7 @@ int HookDeflateReset(void* stream) {
 
 int HookDeflateEnd(void* stream) {
     g_end_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_deflate) {
         if (const auto adapter = TakeNativeStream(stream)) {
             g_native_end_calls.fetch_add(1, std::memory_order_relaxed);
             return zng_deflateEnd(&adapter->stream);
@@ -234,7 +236,8 @@ int HookDeflateEnd(void* stream) {
 int HookInflateInit2(void* stream, int window_bits, const char* version,
                      int stream_size) {
     g_inflate_init_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary && stream != nullptr && version != nullptr &&
+    if (g_mode == Mode::canary && g_bridge_inflate &&
+        stream != nullptr && version != nullptr &&
         version[0] == '1' && stream_size == 0x58) {
         g_native_inflate_init_calls.fetch_add(1, std::memory_order_relaxed);
         auto adapter = std::make_shared<NativeAdapter>();
@@ -252,7 +255,7 @@ int HookInflateInit2(void* stream, int window_bits, const char* version,
         }
         return result;
     }
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_inflate) {
         RecordInflateFallback();
     }
     return g_original_inflate_init2(stream, window_bits, version, stream_size);
@@ -260,7 +263,7 @@ int HookInflateInit2(void* stream, int window_bits, const char* version,
 
 int HookInflate(void* stream, int flush) {
     g_inflate_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_inflate) {
         if (const auto adapter = FindNativeStream(stream)) {
             g_native_inflate_calls.fetch_add(1, std::memory_order_relaxed);
             auto& game = *static_cast<GameStream*>(stream);
@@ -277,7 +280,7 @@ int HookInflate(void* stream, int flush) {
 
 int HookInflateReset(void* stream) {
     g_inflate_reset_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_inflate) {
         if (const auto adapter = FindNativeStream(stream)) {
             g_native_inflate_reset_calls.fetch_add(1, std::memory_order_relaxed);
             return zng_inflateReset(&adapter->stream);
@@ -289,7 +292,7 @@ int HookInflateReset(void* stream) {
 
 int HookInflateEnd(void* stream) {
     g_inflate_end_calls.fetch_add(1, std::memory_order_relaxed);
-    if (g_mode == Mode::canary) {
+    if (g_mode == Mode::canary && g_bridge_inflate) {
         if (const auto adapter = TakeNativeStream(stream)) {
             g_native_inflate_end_calls.fetch_add(1, std::memory_order_relaxed);
             return zng_inflateEnd(&adapter->stream);
@@ -386,9 +389,13 @@ bool TestDecompressionRoundTrip(const std::uint8_t* data, std::size_t size,
 }
 #endif
 
-ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
+ObserveStatus StartBridge(const void* image, const Config& config) {
+    const Mode mode = config.mode;
+    const int canary_level = config.canary_level;
     ObserveStatus status{};
     status.mode = mode;
+    status.deflate_bridged = config.bridge_deflate;
+    status.inflate_bridged = config.bridge_inflate;
     if (mode == Mode::disabled || image == nullptr) {
         return status;
     }
@@ -409,8 +416,13 @@ ObserveStatus StartBridge(const void* image, Mode mode, int canary_level) {
         return status;
     }
     status.resolved = true;
+    if (!config.bridge_deflate && !config.bridge_inflate) {
+        return status;
+    }
     g_mode = mode;
     g_canary_level = canary_level;
+    g_bridge_deflate = config.bridge_deflate;
+    g_bridge_inflate = config.bridge_inflate;
 
     const auto* base = static_cast<const std::uint8_t*>(image);
 #ifdef VIC3_PERF_TESTING
@@ -488,6 +500,8 @@ void StopBridge() {
     g_original_inflate_end = nullptr;
     g_mode = Mode::disabled;
     g_canary_level = -1;
+    g_bridge_deflate = true;
+    g_bridge_inflate = true;
 }
 
 ObserveSnapshot GetObserveSnapshot() {

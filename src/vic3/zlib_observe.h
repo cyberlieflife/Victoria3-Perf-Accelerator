@@ -22,10 +22,19 @@ enum class Mode : std::uint32_t {
     canary = 2,
 };
 
+struct Config {
+    Mode mode = Mode::disabled;
+    int canary_level = -1;
+    bool bridge_deflate = true;
+    bool bridge_inflate = true;
+};
+
 struct ObserveStatus {
     Mode mode = Mode::disabled;
     bool resolved = false;
     bool installed = false;
+    bool deflate_bridged = false;
+    bool inflate_bridged = false;
 };
 
 struct ObserveSnapshot {
@@ -55,7 +64,7 @@ struct ObserveSnapshot {
     std::uint64_t inflate_fallbacks;
 };
 
-ObserveStatus StartBridge(const void* image, Mode mode, int canary_level);
+ObserveStatus StartBridge(const void* image, const Config& config);
 
 void StopBridge();
 
