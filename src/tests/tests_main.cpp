@@ -524,6 +524,18 @@ void TestSimulationSort() {
            "simulation sort hook leaves small arrays on the original path");
     const std::size_t workspace_bytes =
         vic3::compute::SortWorkspaceBytesForElements(pointers.size());
+    vic3::compute::TestResetSortRecorder();
+    vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes / 2);
+    Expect(vic3::compute::TestRunSortHook(
+               pointers.data(), pointers.data() + pointers.size(), pointers.size(),
+               pointers.size(), true, reinterpret_cast<const void*>(
+                   static_cast<void*>(&TestSortHookTarget))),
+           "simulation sort hook accepts a constrained workspace check");
+    const auto constrained_hook_snapshot =
+        vic3::compute::TestGetSortSnapshot();
+    Expect(constrained_hook_snapshot.elements == 0 &&
+               constrained_hook_snapshot.fallbacks == 1,
+           "simulation sort hook respects the full pointer workspace budget");
     vic3::compute::TestSetSortWorkspaceBudget(workspace_bytes / 2);
     Expect(!vic3::compute::StableSortPointersByOffset24(
                pointers.data(), pointers.data() + pointers.size()),

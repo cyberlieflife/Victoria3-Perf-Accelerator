@@ -154,7 +154,7 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
         count <= kMaxSortedElements;
     const std::size_t required_bytes =
         count <= kMaxSortedElements
-            ? static_cast<std::size_t>(count) * sizeof(void*)
+            ? SortWorkspaceBytesForElements(static_cast<std::size_t>(count))
             : SIZE_MAX;
     g_state.calls.fetch_add(1, std::memory_order_relaxed);
     if (flag && valid_layout) {
