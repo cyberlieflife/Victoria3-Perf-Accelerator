@@ -53,7 +53,7 @@ ship as a separate mod.
   replay, avoiding the two fixed long-name arrays carried by every `WIN32_FIND_DATAW`.
 - An opt-in internal stable pointer-sort hook is validated against the Victoria 3
   1.15.3 sorter. It uses a three-pass 11-bit LSD radix sort only for contiguous arrays
-  of at least 16384 elements and falls back to the original function for every other
+  of at least 512 elements and falls back to the original function for every other
   case.
 - Offline tests cover PE parsing, byte-pattern scanning, proxy forwarding, plugin loading,
   directory cache correctness, cached enumerations, telemetry, and the complete

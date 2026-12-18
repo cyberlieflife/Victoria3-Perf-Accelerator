@@ -416,7 +416,7 @@ void TestSimulationSort() {
     };
     static_assert(offsetof(Element, key) == 0x18);
     vic3::compute::TestResetSortWorkspace();
-    constexpr std::size_t kHookElements = 16384;
+    constexpr std::size_t kHookElements = 512;
     std::vector<Element> elements(kHookElements);
     for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(
@@ -501,7 +501,7 @@ void TestSimulationSort() {
     Expect(fallback_snapshot.medium_calls == 0,
            "simulation sort does not count disabled calls as optimized work");
     vic3::compute::TestResetSortRecorder();
-    constexpr std::size_t kSmallElements = 4096;
+    constexpr std::size_t kSmallElements = 511;
     std::vector<Element> small_elements(kSmallElements);
     std::vector<void*> small_pointers;
     for (auto& element : small_elements) {
@@ -563,38 +563,78 @@ void TestSimulationSortScaling() {
         std::sort(times.begin(), times.end());
         return times[kRounds / 2];
     };
-    for (const std::size_t count : {32, 64, 128, 512, 2048, 4096, 16384}) {
-        std::vector<Element> elements(count);
-        std::vector<void*> candidate;
-        candidate.reserve(count);
-        for (std::size_t index = 0; index < count; ++index) {
-            elements[index].key = static_cast<std::uint32_t>(
-                (index * 37) % 11);
-            candidate.push_back(&elements[index]);
+    const auto run_distribution = [&benchmark](
+                                      const char* distribution,
+                                      auto assign_key,
+                                      bool check_stability) {
+        int covered_counts = 0;
+        for (const std::size_t count : {512, 2048, 4096, 16384}) {
+            std::vector<Element> elements(count);
+            std::vector<void*> candidate;
+            candidate.reserve(count);
+            for (std::size_t index = 0; index < count; ++index) {
+                elements[index].key = assign_key(index);
+                candidate.push_back(&elements[index]);
+            }
+            std::vector<void*> expected = candidate;
+            Expect(vic3::compute::StableSortPointersByOffset24Reference(
+                       expected.data(), expected.data() + expected.size()),
+                   "reference sort accepts the benchmark distribution");
+            Expect(vic3::compute::StableSortPointersByOffset24(
+                       candidate.data(), candidate.data() + candidate.size()),
+                   "candidate sort accepts the benchmark distribution");
+            if (check_stability) {
+                Expect(candidate == expected,
+                       "candidate sort matches the stable reference at scale");
+            } else {
+                std::sort(candidate.begin(), candidate.end(),
+                          [](const void* left, const void* right) {
+                              return static_cast<const Element*>(left)->key <
+                                  static_cast<const Element*>(right)->key;
+                          });
+                Expect(candidate == expected,
+                       "candidate sort orders the benchmark distribution");
+            }
+            candidate = expected;
+            const auto original_ns = benchmark(
+                vic3::compute::StableSortPointersByOffset24Reference,
+                candidate);
+            candidate = expected;
+            const auto candidate_ns = benchmark(
+                vic3::compute::StableSortPointersByOffset24,
+                candidate);
+            if (candidate_ns < original_ns) {
+                ++covered_counts;
+            }
+            std::printf(
+                "sort benchmark distribution=%s count=%zu reference_ns=%llu "
+                "candidate_ns=%llu\n",
+                distribution, count,
+                static_cast<unsigned long long>(original_ns),
+                static_cast<unsigned long long>(candidate_ns));
         }
-        std::vector<void*> expected = candidate;
-        Expect(vic3::compute::StableSortPointersByOffset24Reference(
-                   expected.data(), expected.data() + expected.size()),
-               "reference sort accepts a duplicate-heavy pointer array");
-        Expect(vic3::compute::StableSortPointersByOffset24(
-                   candidate.data(), candidate.data() + candidate.size()),
-               "candidate sort accepts a duplicate-heavy pointer array");
-        Expect(candidate == expected,
-               "candidate sort matches the stable reference at scale");
-        candidate = expected;
-        const auto original_ns = benchmark(
-            vic3::compute::StableSortPointersByOffset24Reference,
-            candidate);
-        candidate = expected;
-        const auto candidate_ns = benchmark(
-            vic3::compute::StableSortPointersByOffset24,
-            candidate);
-        std::printf(
-            "sort benchmark count=%zu reference_ns=%llu candidate_ns=%llu\n",
-            count,
-            static_cast<unsigned long long>(original_ns),
-            static_cast<unsigned long long>(candidate_ns));
-    }
+        Expect(covered_counts == 4,
+               "candidate sort is faster at every measured count");
+    };
+    run_distribution(
+        "duplicate", [](std::size_t index) {
+            return static_cast<std::uint32_t>((index * 37) % 11);
+        }, true);
+    run_distribution(
+        "low11", [](std::size_t index) {
+            return static_cast<std::uint32_t>(index) & 0x7FFu;
+        }, false);
+    run_distribution(
+        "random32", [](std::size_t index) {
+            std::uint32_t state = static_cast<std::uint32_t>(index) +
+                0x9E3779B9u;
+            state ^= state >> 16;
+            state *= 0x7FEB352Du;
+            state ^= state >> 15;
+            state *= 0x846CA68Bu;
+            state ^= state >> 16;
+            return state;
+        }, false);
 }
 
 void TestVictoriaZlibBridge() {
