@@ -183,13 +183,13 @@ void InitializePlugin() {
     process_config.boost_main_thread_priority =
         ProfileBool(ini_path, L"process", L"main_thread_above_normal", false);
     process_config.hard_affinity =
-        ProfileBool(ini_path, L"process", L"hard_affinity", false);
+        ProfileBool(ini_path, L"process", L"hard_affinity", true);
     process_config.core_class_affinity =
         ProfileBool(ini_path, L"process", L"core_class_affinity", true);
     process_config.tune_task_execution =
         ProfileBool(ini_path, L"process", L"tune_task_execution", true);
     process_config.boost_normal_task_priority =
-        ProfileBool(ini_path, L"process", L"normal_thread_above_normal", false);
+        ProfileBool(ini_path, L"process", L"normal_thread_above_normal", true);
     process_config.worker_thread_limit =
         ProfileUInt(ini_path, L"process", L"worker_thread_cap", 0);
     process_config.normal_task_thread_limit =
@@ -307,11 +307,11 @@ void InitializePlugin() {
     }
 
     const bool observe_compression =
-        ProfileBool(ini_path, L"compression", L"observe", false);
+        ProfileBool(ini_path, L"compression", L"observe", true);
     const bool canary_compression =
-        ProfileBool(ini_path, L"compression", L"canary", false);
+        ProfileBool(ini_path, L"compression", L"canary", true);
     const int canary_level =
-        ProfileInt(ini_path, L"compression", L"canary_level", -1);
+        ProfileInt(ini_path, L"compression", L"canary_level", 1);
     vic3::zlib::Config compression_config{};
     compression_config.mode = canary_compression
         ? vic3::zlib::Mode::canary
@@ -332,7 +332,7 @@ void InitializePlugin() {
 
     vic3::compute::Config compute_config{};
     compute_config.enabled =
-        ProfileBool(ini_path, L"simulation", L"compute_timing", false);
+        ProfileBool(ini_path, L"simulation", L"compute_timing", true);
     const auto compute_status = vic3::compute::Initialize(compute_config);
     vic3::logging::WriteFormat(
         "INFO", "compute timing=%u supported=%u initialized=%u hooks=%u",
@@ -343,7 +343,7 @@ void InitializePlugin() {
     sort_config.enabled =
         ProfileBool(ini_path, L"simulation", L"stable_sort", true);
     sort_config.telemetry_enabled =
-        ProfileBool(ini_path, L"simulation", L"stable_sort_telemetry", false);
+        ProfileBool(ini_path, L"simulation", L"stable_sort_telemetry", true);
     const auto sort_status = vic3::compute::InitializeSort(sort_config);
     vic3::logging::WriteFormat(
         "INFO", "simulation sort=%u telemetry=%u supported=%u initialized=%u "
@@ -353,7 +353,7 @@ void InitializePlugin() {
         sort_status.initialized, sort_status.installed);
 
     const bool observe_sync =
-        ProfileBool(ini_path, L"telemetry", L"sync_counters", false);
+        ProfileBool(ini_path, L"telemetry", L"sync_counters", true);
     bool enter_hooked = false;
     bool switch_hooked = false;
     if (observe_sync) {
