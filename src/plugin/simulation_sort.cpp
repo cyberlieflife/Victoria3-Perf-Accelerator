@@ -166,14 +166,15 @@ void* WINAPI HookSort(void** begin, void** end, std::uint64_t count,
         begin <= end && count == span;
     const auto count_value = static_cast<std::uint64_t>(count);
     const bool valid_layout =
-        contiguous && flag && capacity >= count_value &&
-        count <= kMaxSortedElements;
+        contiguous && capacity >= count_value && count <= kMaxSortedElements;
+    const bool eligible =
+        flag && valid_layout && count >= kRadixMinimumElements;
     const std::size_t required_bytes =
-        count <= kMaxSortedElements
+        eligible
             ? SortWorkspaceBytesForElements(static_cast<std::size_t>(count))
             : SIZE_MAX;
     const bool can_optimize =
-        flag && count >= kRadixMinimumElements && valid_layout &&
+        eligible &&
         required_bytes <= g_workspace_budget.load(std::memory_order_relaxed);
     if (g_state.config.telemetry_enabled) {
         g_state.calls.fetch_add(1, std::memory_order_relaxed);
