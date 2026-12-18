@@ -284,6 +284,14 @@ dist\vic3_probe.exe
 dist\vic3_perf_tests.exe
 ```
 
+生成发布压缩包：
+
+```bat
+D:\Python313\python.exe tools\package_release.py
+```
+
+压缩包输出到 `dist\Victoria3-Perf-Accelerator-v0.2.0-win64.zip`。
+
 ---
 
 ## 正确性与安全性验证

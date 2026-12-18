@@ -284,6 +284,14 @@ dist\vic3_probe.exe
 dist\vic3_perf_tests.exe
 ```
 
+Create the release archive:
+
+```bat
+D:\Python313\python.exe tools\package_release.py
+```
+
+The archive is written to `dist\Victoria3-Perf-Accelerator-v0.2.0-win64.zip`.
+
 ---
 
 ## Correctness and safety verification
