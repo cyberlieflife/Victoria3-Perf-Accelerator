@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstddef>
 #include <cstdint>
 
 namespace vic3::compute {
@@ -41,6 +42,20 @@ struct State {
 
 State g_state{};
 vic3::hook::FunctionHookManager g_function_hooks;
+constexpr std::size_t kTelemetrySyncCalls = 1024;
+
+struct ThreadTelemetry {
+    std::array<std::uint64_t, 7> calls{};
+    std::array<std::uint64_t, 7> total_ns{};
+    std::array<std::uint64_t, 7> max_ns{};
+    std::uint64_t pending_calls = 0;
+
+    ~ThreadTelemetry();
+};
+
+thread_local ThreadTelemetry g_thread_telemetry;
+
+void FlushThreadTelemetry(ThreadTelemetry& telemetry);
 
 constexpr std::uint32_t kBuildTimestamp = 0x6B0D428D;
 constexpr std::uint32_t kBuildImageSize = 0x612F000;
@@ -68,13 +83,42 @@ void RecordInvocation(std::uint32_t task_id, std::uint64_t begin,
     const std::size_t index = task_id - 1;
     const std::uint64_t elapsed =
         ElapsedNanoseconds(begin, end, frequency);
-    g_state.calls[index].fetch_add(1, std::memory_order_relaxed);
-    g_state.total_ns[index].fetch_add(elapsed, std::memory_order_relaxed);
-    std::uint64_t previous = g_state.max_ns[index].load(std::memory_order_relaxed);
-    while (elapsed > previous &&
-           !g_state.max_ns[index].compare_exchange_weak(
-               previous, elapsed, std::memory_order_relaxed)) {
+    ++g_thread_telemetry.calls[index];
+    g_thread_telemetry.total_ns[index] += elapsed;
+    if (elapsed > g_thread_telemetry.max_ns[index]) {
+        g_thread_telemetry.max_ns[index] = elapsed;
     }
+    ++g_thread_telemetry.pending_calls;
+    if (g_thread_telemetry.pending_calls >= kTelemetrySyncCalls) {
+        FlushThreadTelemetry(g_thread_telemetry);
+    }
+}
+
+void FlushThreadTelemetry(ThreadTelemetry& telemetry) {
+    if (telemetry.pending_calls == 0) {
+        return;
+    }
+    for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
+        if (telemetry.calls[index] == 0) {
+            continue;
+        }
+        g_state.calls[index].fetch_add(telemetry.calls[index],
+                                       std::memory_order_relaxed);
+        g_state.total_ns[index].fetch_add(telemetry.total_ns[index],
+                                          std::memory_order_relaxed);
+        std::uint64_t previous =
+            g_state.max_ns[index].load(std::memory_order_relaxed);
+        while (telemetry.max_ns[index] > previous &&
+               !g_state.max_ns[index].compare_exchange_weak(
+                   previous, telemetry.max_ns[index],
+                   std::memory_order_relaxed)) {
+        }
+    }
+    telemetry = {};
+}
+
+ThreadTelemetry::~ThreadTelemetry() {
+    FlushThreadTelemetry(*this);
 }
 
 void RecordInvocation(Task task, LARGE_INTEGER begin, LARGE_INTEGER end) {
@@ -122,6 +166,8 @@ bool IsSupportedBuild(const vic3::pe::ModuleInfo& image) {
 }  // namespace
 
 void TestResetTimingRecorder() {
+    FlushThreadTelemetry(g_thread_telemetry);
+    g_thread_telemetry = {};
     for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
         g_state.calls[index].store(0, std::memory_order_relaxed);
         g_state.total_ns[index].store(0, std::memory_order_relaxed);
@@ -130,6 +176,8 @@ void TestResetTimingRecorder() {
 }
 
 Status Initialize(const Config& config) {
+    FlushThreadTelemetry(g_thread_telemetry);
+    g_thread_telemetry = {};
     g_state.config = config;
     g_state.status = {};
     for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
@@ -185,6 +233,7 @@ const char* TaskName(Task task) {
 }
 
 TaskSnapshot GetTaskSnapshot(Task task) {
+    FlushThreadTelemetry(g_thread_telemetry);
     const std::size_t index = static_cast<std::size_t>(task) - 1;
     if (index >= g_state.calls.size()) {
         return {};
@@ -228,6 +277,7 @@ bool TestInstallHooks(void* const* targets) {
 }
 
 std::uint64_t GetTotalCalls() {
+    FlushThreadTelemetry(g_thread_telemetry);
     std::uint64_t total = 0;
     for (const auto& calls : g_state.calls) {
         total += calls.load(std::memory_order_relaxed);
@@ -236,6 +286,7 @@ std::uint64_t GetTotalCalls() {
 }
 
 std::uint64_t GetTotalNanoseconds() {
+    FlushThreadTelemetry(g_thread_telemetry);
     std::uint64_t total = 0;
     for (const auto& task : g_state.total_ns) {
         total += task.load(std::memory_order_relaxed);
@@ -272,6 +323,7 @@ void TestRecordTiming(std::uint32_t task_id, std::uint64_t begin,
 }
 
 TaskSnapshot TestGetTimingSnapshot(std::uint32_t task_id) {
+    FlushThreadTelemetry(g_thread_telemetry);
     if (task_id == 0 || task_id > g_state.calls.size()) {
         return {};
     }
@@ -291,6 +343,8 @@ void Shutdown() {
     }
     g_state.status = {};
     g_state.config = {};
+    FlushThreadTelemetry(g_thread_telemetry);
+    g_thread_telemetry = {};
     for (std::size_t index = 0; index < g_state.calls.size(); ++index) {
         g_state.calls[index].store(0, std::memory_order_relaxed);
         g_state.total_ns[index].store(0, std::memory_order_relaxed);

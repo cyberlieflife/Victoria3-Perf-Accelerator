@@ -433,6 +433,40 @@ void TestComputeTimingRecorder() {
            "compute timing exposes stable task names");
 }
 
+void TestComputeTimingAggregation() {
+    vic3::compute::TestResetTimingRecorder();
+    constexpr std::size_t kThreads = 8;
+    constexpr std::size_t kCallsPerThread = 2;
+    constexpr std::size_t kBatchCalls = 1025;
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (std::size_t index = 0; index < kThreads; ++index) {
+        threads.emplace_back([] {
+            for (std::size_t call = 0; call < kCallsPerThread; ++call) {
+                vic3::compute::TestRecordTiming(
+                    1, 1000, 1017, 1000000000);
+            }
+        });
+    }
+    threads.emplace_back([] {
+        for (std::size_t call = 0; call < kBatchCalls; ++call) {
+            vic3::compute::TestRecordTiming(
+                1, 1000, 1017, 1000000000);
+        }
+    });
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
+    Expect(snapshot.calls == kThreads * kCallsPerThread + kBatchCalls,
+           "compute timing aggregates local batches");
+    Expect(snapshot.total_ns ==
+               (kThreads * kCallsPerThread + kBatchCalls) * 17,
+           "compute timing preserves batched elapsed nanoseconds");
+    Expect(snapshot.max_ns == 17,
+           "compute timing retains the merged maximum");
+}
+
 void TestComputeFunctionForwarding() {
     vic3::compute::Shutdown();
     const std::array<void*, 7> targets = {{
@@ -1156,6 +1190,7 @@ int wmain() {
     TestThreadLocalTelemetryAggregation();
     TestFunctionHook();
     TestComputeTimingRecorder();
+    TestComputeTimingAggregation();
     TestComputeFunctionForwarding();
     TestSimulationSort();
     TestSimulationSortScaling();
