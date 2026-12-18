@@ -86,7 +86,7 @@ This table prevents microbenchmarks and offline tests from being presented as a 
 
 8. **Directory miss and listing caches**
    - **Victoria 3 limitation**: mod loading repeats failed directory probes and full `FindFirstFile` traversals.
-   - **Implementation**: caches failed probes without retaining live handles. Complete read-only enumerations are stored as compact metadata plus `MAX_PATH` names and replayed without two copies of every `WIN32_FIND_DATAW`. Expired records are reclaimed when the same key expires or a cache budget is reached.
+   - **Implementation**: caches failed probes without retaining live handles. Complete read-only enumerations are stored as compact metadata plus `MAX_PATH` names and replayed without two copies of every `WIN32_FIND_DATAW`. Directory keys hash the same case-folded path as their equality check, so differently cased paths reach the same cache entry. Expired records are reclaimed when the same key expires or a cache budget is reached.
 
 9. **Sequential and large-fetch hints**
    - **Victoria 3 limitation**: read-only startup files lack access-pattern hints, and basic directory scans fetch entries in small batches.
