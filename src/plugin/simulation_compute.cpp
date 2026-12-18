@@ -49,6 +49,7 @@ struct ThreadTelemetry {
     std::array<std::uint64_t, 7> calls{};
     std::array<std::uint64_t, 7> total_ns{};
     std::array<std::uint64_t, 7> max_ns{};
+    std::uint64_t frequency = 0;
     std::uint64_t pending_calls = 0;
 
     ~ThreadTelemetry();
@@ -77,13 +78,13 @@ std::uint64_t ElapsedNanoseconds(std::uint64_t begin, std::uint64_t end,
 }
 
 void RecordInvocation(std::uint32_t task_id, std::uint64_t begin,
-                      std::uint64_t end, std::uint64_t frequency) {
+                      std::uint64_t end) {
     if (task_id == 0 || task_id > g_state.calls.size()) {
         return;
     }
     const std::size_t index = task_id - 1;
     const std::uint64_t elapsed =
-        ElapsedNanoseconds(begin, end, frequency);
+        ElapsedNanoseconds(begin, end, g_thread_telemetry.frequency);
     ++g_thread_telemetry.calls[index];
     g_thread_telemetry.total_ns[index] += elapsed;
     if (elapsed > g_thread_telemetry.max_ns[index]) {
@@ -124,7 +125,7 @@ ThreadTelemetry::~ThreadTelemetry() {
 
 void RecordInvocation(Task task, LARGE_INTEGER begin, LARGE_INTEGER end) {
     RecordInvocation(static_cast<std::uint32_t>(task), begin.QuadPart,
-                     end.QuadPart, CounterFrequency());
+                     end.QuadPart);
 }
 
 using TickTaskFunction = void(WINAPI*)(void*, void*);
@@ -151,6 +152,9 @@ void WINAPI HookTickTask(void* context, void* frame) {
     reinterpret_cast<TickTaskFunction>(original)(context, frame);
     LARGE_INTEGER end{};
     QueryPerformanceCounter(&end);
+    if (g_thread_telemetry.frequency == 0) {
+        g_thread_telemetry.frequency = CounterFrequency();
+    }
     RecordInvocation(TaskValue, begin, end);
 }
 
@@ -346,7 +350,8 @@ bool WriteSnapshot(const wchar_t* path) {
 
 void TestRecordTiming(std::uint32_t task_id, std::uint64_t begin,
                       std::uint64_t end, std::uint64_t frequency) {
-    RecordInvocation(task_id, begin, end, frequency);
+    g_thread_telemetry.frequency = frequency;
+    RecordInvocation(task_id, begin, end);
 }
 
 TaskSnapshot TestGetTimingSnapshot(std::uint32_t task_id) {
