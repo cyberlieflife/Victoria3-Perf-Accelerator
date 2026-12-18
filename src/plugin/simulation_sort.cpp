@@ -149,7 +149,7 @@ void SortPointers(void** begin, void** end) {
         previous_key = key;
     }
 #ifdef VIC3_PERF_TESTING
-    g_state.inversions = inversions;
+    g_state.inversions += inversions;
     if (ordered) {
         return;
     }
