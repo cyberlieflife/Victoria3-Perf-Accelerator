@@ -9,6 +9,7 @@
 #include "plugin/simulation_sort.h"
 #include "plugin/startup_vfs.h"
 #include "plugin/task_scheduler.h"
+#include "plugin/telemetry.h"
 #include "tests/zlib_legacy.h"
 #include "vic3/zlib_observe.h"
 
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -322,6 +324,30 @@ void TestCriticalSectionTune() {
     const std::uint64_t extended_after = vic3::sync::GetStatus().sections_tuned;
     Expect(extended_after > plain_after, "extended critical sections receive the tune");
     vic3::sync::Shutdown();
+}
+
+void TestThreadLocalTelemetryAggregation() {
+    vic3::telemetry::TestResetTelemetry();
+    constexpr std::size_t kThreads = 8;
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (std::size_t index = 0; index < kThreads; ++index) {
+        threads.emplace_back([] {
+            vic3::telemetry::RecordAttributeHit();
+            vic3::telemetry::RecordDirectoryListingHit();
+            vic3::telemetry::RecordCriticalSectionEntry();
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    const auto snapshot = vic3::telemetry::GetSnapshot();
+    Expect(snapshot.attribute_cache_hits == kThreads,
+           "telemetry aggregates local file counters");
+    Expect(snapshot.directory_listing_hits == kThreads,
+           "telemetry aggregates local directory counters");
+    Expect(snapshot.critical_section_entries == kThreads,
+           "telemetry aggregates local lock counters");
 }
 
 __declspec(noinline) int TestHookTarget(int value) {
@@ -1127,6 +1153,7 @@ int wmain() {
     TestTaskPlacementLimits();
     TestTaskClassification();
     TestCriticalSectionTune();
+    TestThreadLocalTelemetryAggregation();
     TestFunctionHook();
     TestComputeTimingRecorder();
     TestComputeFunctionForwarding();

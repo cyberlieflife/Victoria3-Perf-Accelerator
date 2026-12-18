@@ -44,6 +44,8 @@ void RecordSwitchThreadCall();
 
 Snapshot GetSnapshot();
 
+void TestResetTelemetry();
+
 }  // namespace vic3::telemetry
 
 extern "C" __declspec(dllexport) void WINAPI
