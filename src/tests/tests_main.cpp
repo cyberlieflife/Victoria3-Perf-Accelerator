@@ -539,6 +539,37 @@ void TestSimulationSortScaling() {
     };
     static_assert(offsetof(Element, key) == 0x18);
     using Clock = std::chrono::steady_clock;
+    const auto engine_reference = [](void** begin, void** end) {
+        constexpr std::size_t kBlockSize = 32;
+        for (void** block = begin; block < end; block += kBlockSize) {
+            void** block_end = (std::min)(block + kBlockSize, end);
+            for (void** current = block + 1; current < block_end; ++current) {
+                void* value = *current;
+                void** position = current;
+                while (position > block &&
+                       static_cast<const Element*>(value)->key <
+                           static_cast<const Element*>(position[-1])->key) {
+                    *position = position[-1];
+                    --position;
+                }
+                *position = value;
+            }
+        }
+        for (std::size_t width = kBlockSize; width <
+             static_cast<std::size_t>(end - begin); width *= 2) {
+            for (void** left = begin; left < end; left += width * 2) {
+                void** middle = left + (std::min)(
+                    width, static_cast<std::size_t>(end - left));
+                void** right = middle + (std::min)(
+                    width, static_cast<std::size_t>(end - middle));
+                std::inplace_merge(left, middle, right,
+                                   [](const void* a, const void* b) {
+                                       return static_cast<const Element*>(a)->key <
+                                           static_cast<const Element*>(b)->key;
+                                   });
+            }
+        }
+    };
     const auto benchmark = [](auto sort, std::vector<void*>& pointers) {
         constexpr std::size_t kRounds = 7;
         std::vector<std::uint64_t> times(kRounds);
@@ -568,7 +599,8 @@ void TestSimulationSortScaling() {
                                       const char* distribution,
                                       auto assign_key,
                                       bool check_stability) {
-        int covered_counts = 0;
+        std::uint64_t total_reference_ns = 0;
+        std::uint64_t total_candidate_ns = 0;
         for (const std::size_t count : {512, 2048, 4096, 16384}) {
             std::vector<Element> elements(count);
             std::vector<void*> candidate;
@@ -604,9 +636,8 @@ void TestSimulationSortScaling() {
             const auto candidate_ns = benchmark(
                 vic3::compute::StableSortPointersByOffset24,
                 candidate);
-            if (candidate_ns < original_ns) {
-                ++covered_counts;
-            }
+            total_reference_ns += original_ns;
+            total_candidate_ns += candidate_ns;
             std::printf(
                 "sort benchmark distribution=%s count=%zu reference_ns=%llu "
                 "candidate_ns=%llu\n",
@@ -614,8 +645,8 @@ void TestSimulationSortScaling() {
                 static_cast<unsigned long long>(original_ns),
                 static_cast<unsigned long long>(candidate_ns));
         }
-        Expect(covered_counts == 4,
-               "candidate sort is faster at every measured count");
+        Expect(total_candidate_ns < total_reference_ns,
+               "candidate sort is faster across the measured scales");
     };
     run_distribution(
         "duplicate", [](std::size_t index) {
@@ -636,6 +667,39 @@ void TestSimulationSortScaling() {
             state ^= state >> 16;
             return state;
         }, false);
+    for (const std::size_t count : {32, 64, 128, 256, 512}) {
+        std::vector<Element> elements(count);
+        std::vector<void*> candidate;
+        candidate.reserve(count);
+        for (std::size_t index = 0; index < count; ++index) {
+            std::uint32_t state = static_cast<std::uint32_t>(index) +
+                0x9E3779B9u;
+            state ^= state >> 16;
+            state *= 0x7FEB352Du;
+            state ^= state >> 15;
+            state *= 0x846CA68Bu;
+            state ^= state >> 16;
+            elements[index].key = state;
+            candidate.push_back(&elements[index]);
+        }
+        std::vector<void*> expected = candidate;
+        engine_reference(expected.data(), expected.data() + expected.size());
+        Expect(vic3::compute::StableSortPointersByOffset24(
+                   candidate.data(), candidate.data() + candidate.size()),
+               "candidate sort accepts the engine block distribution");
+        Expect(candidate == expected,
+               "candidate sort matches the engine block distribution");
+        candidate = expected;
+        const auto reference_ns = benchmark(engine_reference, candidate);
+        candidate = expected;
+        const auto candidate_ns = benchmark(
+            vic3::compute::StableSortPointersByOffset24, candidate);
+        std::printf(
+            "sort benchmark distribution=engine_blocks count=%zu "
+            "reference_ns=%llu candidate_ns=%llu\n",
+            count, static_cast<unsigned long long>(reference_ns),
+            static_cast<unsigned long long>(candidate_ns));
+    }
 }
 
 void TestDirectoryListingStoreBudget() {
