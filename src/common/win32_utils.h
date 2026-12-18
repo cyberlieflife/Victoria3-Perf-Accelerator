@@ -21,4 +21,6 @@ bool EnsureDirectory(std::wstring_view path);
 
 bool IsPathWithinRoot(std::wstring_view path, std::wstring_view root);
 
+bool IsPathWithinRootFast(std::wstring_view path, std::wstring_view root);
+
 }  // namespace vic3::win32

@@ -153,7 +153,7 @@ bool IsAllowedPath(LPCWSTR path) {
         return false;
     }
     for (const auto& root : g_roots) {
-        if (win32::IsPathWithinRoot(path, root)) {
+        if (win32::IsPathWithinRootFast(path, root)) {
             return true;
         }
     }

@@ -2,6 +2,7 @@
 #include "common/pattern_scan.h"
 #include "common/function_hook.h"
 #include "common/cpu_topology.h"
+#include "common/win32_utils.h"
 #include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
 #include "plugin/simulation_compute.h"
@@ -100,6 +101,20 @@ void TestPatternScanner() {
     Expect(!not_found.has_value(), "pattern reports no match");
 
     Expect(!vic3::scan::Pattern::Parse("GG 00").has_value(), "invalid hex is rejected");
+}
+
+void TestPathRootMatching() {
+    using vic3::win32::IsPathWithinRootFast;
+    Expect(IsPathWithinRootFast(L"C:\\Games\\Victoria 3\\game\\common", L"C:\\Games\\Victoria 3"),
+           "fast root matching accepts a child path");
+    Expect(IsPathWithinRootFast(L"C:\\Games\\Victoria 3", L"C:\\Games\\Victoria 3\\"),
+           "fast root matching accepts an exact path with a trailing separator");
+    Expect(IsPathWithinRootFast(L"c:\\games\\victoria 3\\game", L"C:\\Games\\Victoria 3"),
+           "fast root matching compares case-insensitively");
+    Expect(!IsPathWithinRootFast(L"C:\\Games\\Victoria 30\\game", L"C:\\Games\\Victoria 3"),
+           "fast root matching rejects a sibling prefix");
+    Expect(!IsPathWithinRootFast(L"C:\\Games\\Victoria", L"C:\\Games\\Victoria 3"),
+           "fast root matching rejects a shorter path");
 }
 
 void TestPeInspection() {
@@ -812,6 +827,7 @@ void TestRealVictoriaSavePath() {
 
 int wmain() {
     TestPatternScanner();
+    TestPathRootMatching();
     TestPeInspection();
     TestCpuTopology();
     TestSyntheticTopologyPolicy();

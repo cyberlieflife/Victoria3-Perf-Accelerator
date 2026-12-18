@@ -88,4 +88,18 @@ bool IsPathWithinRoot(std::wstring_view path, std::wstring_view root) {
     return next == L'\\' || next == L'/';
 }
 
+bool IsPathWithinRootFast(std::wstring_view path, std::wstring_view root) {
+    while (!root.empty() && (root.back() == L'\\' || root.back() == L'/')) {
+        root.remove_suffix(1);
+    }
+    if (root.empty() || path.size() < root.size()) {
+        return false;
+    }
+    if (_wcsnicmp(path.data(), root.data(), root.size()) != 0) {
+        return false;
+    }
+    return path.size() == root.size() ||
+        path[root.size()] == L'\\' || path[root.size()] == L'/';
+}
+
 }  // namespace vic3::win32
