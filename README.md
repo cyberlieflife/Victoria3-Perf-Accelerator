@@ -344,10 +344,10 @@ D:\Python313\python.exe tools\ticktask_report.py ticktask_timings.csv --compute-
 |---|---|---:|---|
 | Radix crossover, duplicate-heavy | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
 | Radix crossover, random 32-bit | 512–16,384 pointers | Faster above 512 in the offline benchmark | Supports the production threshold |
-| Three-buffer random 32-bit | 16,384 pointers | 167.0 µs vs 253.6 µs without the third buffer | Supports the full-pass path |
+| Three-buffer random 32-bit | 16,384 pointers | Faster in repeated local runs without a final full-array copy | Supports the full-pass path |
 | Engine-sized sorter | 32–512 pointers | Native path retained below 512 | Documents the fallback boundary |
-| zlib repetitive level 1 | Captured from the repository test suite | 311.6 MiB/s vs 217.8 MiB/s native | Compression-only evidence |
-| zlib mixed level 1 | Captured from the repository test suite | 95.3 MiB/s vs 44.2 MiB/s native | Compression-only evidence |
+| zlib repetitive level 1 | Captured from the repository test suite | Faster in repeated local runs; exact rate varies by run | Compression-only evidence |
+| zlib mixed level 1 | Captured from the repository test suite | Faster in repeated local runs; exact rate varies by run | Compression-only evidence |
 | Live game simulation | Not yet recorded | No speedup claim | Requires same-save A/B |
 
 These measurements are subsystem evidence. They are not a simulation-speed percentage.
