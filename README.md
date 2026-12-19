@@ -112,7 +112,7 @@ D:\Python313\python.exe tools\package_release.py
 
 Evidence recorded for this version: all offline tests pass (sort differential and stability tests including ordered, nearly ordered, duplicate-key, reversed and budget-abort cases; hash lookup equivalence against the mapped original; frame-pacer interval state machine and hook validation). Measured numbers are subsystem measurements only. No same-save OFF/ON game run exists for 0.3.0 and no time-flow speedup is claimed.
 
-The local game installation was restored to its pre-session state; the working tree carries no commit for this version.
+The local game installation was restored to its pre-session state.
 
 ## License
 
