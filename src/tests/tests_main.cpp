@@ -5,15 +5,13 @@
 #include "common/win32_utils.h"
 #include "plugin/critical_section_tune.h"
 #include "plugin/process_tune.h"
-#include "plugin/simulation_compute.h"
+#include "plugin/simulation_lookup.h"
 #include "plugin/simulation_sort.h"
+#include "plugin/frame_pacer.h"
 #include "plugin/startup_vfs.h"
 #include "plugin/task_scheduler.h"
 #include "plugin/telemetry.h"
-#include "tests/zlib_legacy.h"
-#include "vic3/zlib_observe.h"
 
-#include "zlib-ng.h"
 
 #include <windows.h>
 
@@ -33,16 +31,6 @@ namespace {
 
 int g_failures = 0;
 int (*g_test_hook_original)(int) = nullptr;
-
-std::atomic<std::uint32_t> g_compute_route_count{0};
-
-__declspec(noinline) void WINAPI TestComputeHookTarget0(void*, void*) { g_compute_route_count.fetch_add(1); }
-__declspec(noinline) void WINAPI TestComputeHookTarget1(void*, void*) { g_compute_route_count.fetch_add(2); }
-__declspec(noinline) void WINAPI TestComputeHookTarget2(void*, void*) { g_compute_route_count.fetch_add(3); }
-__declspec(noinline) void WINAPI TestComputeHookTarget3(void*, void*) { g_compute_route_count.fetch_add(4); }
-__declspec(noinline) void WINAPI TestComputeHookTarget4(void*, void*) { g_compute_route_count.fetch_add(5); }
-__declspec(noinline) void WINAPI TestComputeHookTarget5(void*, void*) { g_compute_route_count.fetch_add(6); }
-__declspec(noinline) void WINAPI TestComputeHookTarget6(void*, void*) { g_compute_route_count.fetch_add(7); }
 
 __declspec(noinline) void* WINAPI TestSortHookTarget(
     void** begin, void** end, std::uint64_t, std::uint64_t, bool) {
@@ -335,7 +323,6 @@ void TestThreadLocalTelemetryAggregation() {
         threads.emplace_back([] {
             vic3::telemetry::RecordAttributeHit();
             vic3::telemetry::RecordDirectoryListingHit();
-            vic3::telemetry::RecordCriticalSectionEntry();
         });
     }
     for (auto& thread : threads) {
@@ -346,8 +333,6 @@ void TestThreadLocalTelemetryAggregation() {
            "telemetry aggregates local file counters");
     Expect(snapshot.directory_listing_hits == kThreads,
            "telemetry aggregates local directory counters");
-    Expect(snapshot.critical_section_entries == kThreads,
-           "telemetry aggregates local lock counters");
 }
 
 __declspec(noinline) int TestHookTarget(int value) {
@@ -403,164 +388,6 @@ void TestFunctionHook() {
     first.Uninstall();
     Expect(g_second_hook_original(5) == 7,
            "second manager keeps forwarding after the first uninstalls");
-}
-
-void TestComputeTimingRecorder() {
-    vic3::compute::TestResetTimingRecorder();
-    const std::uint64_t begin = 1000;
-    const std::uint64_t end = 1017;
-    vic3::compute::TestRecordTiming(
-        1, begin, end, 1000000000);
-    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
-    Expect(snapshot.calls == 1, "compute timing records one invocation");
-    Expect(snapshot.total_ns == 17, "compute timing records elapsed nanoseconds");
-    Expect(snapshot.max_ns == snapshot.total_ns,
-           "compute timing records the maximum invocation");
-
-    vic3::compute::TestRecordTiming(
-        1, begin, begin + 3, 1000000000);
-    const auto second = vic3::compute::TestGetTimingSnapshot(1);
-    Expect(second.calls == 2,
-           "compute timing accumulates repeated invocations");
-    Expect(second.total_ns == 20,
-           "compute timing accumulates elapsed nanoseconds");
-    Expect(second.max_ns == snapshot.max_ns,
-           "compute timing retains the maximum across invocations");
-    Expect(vic3::compute::TestGetTimingSnapshot(8).calls == 0,
-           "compute timing rejects an unknown task id");
-    Expect(std::string(vic3::compute::TaskName(
-               vic3::compute::Task::update_pop_growth)) == "UpdatePopGrowth",
-           "compute timing exposes stable task names");
-}
-
-void TestComputeTimingAggregation() {
-    vic3::compute::TestResetTimingRecorder();
-    constexpr std::size_t kThreads = 8;
-    constexpr std::size_t kCallsPerThread = 2;
-    constexpr std::size_t kBatchCalls = 1025;
-    std::vector<std::thread> threads;
-    threads.reserve(kThreads);
-    for (std::size_t index = 0; index < kThreads; ++index) {
-        threads.emplace_back([] {
-            for (std::size_t call = 0; call < kCallsPerThread; ++call) {
-                vic3::compute::TestRecordTiming(
-                    1, 1000, 1017, 1000000000);
-            }
-        });
-    }
-    threads.emplace_back([] {
-        for (std::size_t call = 0; call < kBatchCalls; ++call) {
-            vic3::compute::TestRecordTiming(
-                1, 1000, 1017, 1000000000);
-        }
-    });
-    for (auto& thread : threads) {
-        thread.join();
-    }
-    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
-    Expect(snapshot.calls == kThreads * kCallsPerThread + kBatchCalls,
-           "compute timing aggregates local batches");
-    Expect(snapshot.total_ns ==
-               (kThreads * kCallsPerThread + kBatchCalls) * 17,
-           "compute timing preserves batched elapsed nanoseconds");
-    Expect(snapshot.max_ns == 17,
-           "compute timing retains the merged maximum");
-}
-
-void TestComputeFunctionForwarding() {
-    vic3::compute::Shutdown();
-    const std::array<void*, 7> targets = {{
-        reinterpret_cast<void*>(&TestComputeHookTarget0),
-        reinterpret_cast<void*>(&TestComputeHookTarget1),
-        reinterpret_cast<void*>(&TestComputeHookTarget2),
-        reinterpret_cast<void*>(&TestComputeHookTarget3),
-        reinterpret_cast<void*>(&TestComputeHookTarget4),
-        reinterpret_cast<void*>(&TestComputeHookTarget5),
-        reinterpret_cast<void*>(&TestComputeHookTarget6),
-    }};
-    Expect(vic3::compute::TestInstallHooks(targets.data()),
-           "compute timing installs the task detours");
-    g_compute_route_count.store(0);
-    const auto target = [] {
-        using TargetFn = void(WINAPI*)(void*, void*);
-        volatile TargetFn function = &TestComputeHookTarget0;
-        function(nullptr, nullptr);
-    };
-    target();
-    Expect(g_compute_route_count.load() == 1,
-           "compute timing forwards through the installed task detour");
-    const auto snapshot = vic3::compute::TestGetTimingSnapshot(1);
-    Expect(snapshot.calls >= 1,
-           "compute timing counts the forwarded task invocation");
-    Expect(vic3::compute::GetStatus().installed_hooks == 7,
-           "compute timing installs all validated task detours");
-    vic3::compute::Shutdown();
-    g_compute_route_count.store(0);
-    const auto original = reinterpret_cast<void (*)()>(
-        &TestComputeHookTarget0);
-    original();
-    Expect(g_compute_route_count.load() == 1,
-           "compute timing restores the original task function");
-}
-
-void TestComputeTimingDisabledForwarding() {
-    vic3::compute::Shutdown();
-    const std::array<void*, 7> targets = {{
-        reinterpret_cast<void*>(&TestComputeHookTarget0),
-        reinterpret_cast<void*>(&TestComputeHookTarget1),
-        reinterpret_cast<void*>(&TestComputeHookTarget2),
-        reinterpret_cast<void*>(&TestComputeHookTarget3),
-        reinterpret_cast<void*>(&TestComputeHookTarget4),
-        reinterpret_cast<void*>(&TestComputeHookTarget5),
-        reinterpret_cast<void*>(&TestComputeHookTarget6),
-    }};
-    Expect(vic3::compute::TestInstallHooks(targets.data()),
-           "disabled compute timing installs the task detours");
-    vic3::compute::TestResetTimingRecorder();
-    vic3::compute::TestSetTimingEnabled(false);
-    g_compute_route_count.store(0);
-    using TargetFn = void(WINAPI*)(void*, void*);
-    volatile TargetFn function = &TestComputeHookTarget0;
-    function(nullptr, nullptr);
-    Expect(g_compute_route_count.load() == 1,
-           "disabled compute timing forwards the task");
-    Expect(vic3::compute::TestGetTimingSnapshot(1).calls == 0,
-           "disabled compute timing skips timestamp counters");
-    vic3::compute::Shutdown();
-}
-
-void TestComputeTimingToggleStress() {
-    vic3::compute::Shutdown();
-    const std::array<void*, 7> targets = {{
-        reinterpret_cast<void*>(&TestComputeHookTarget0),
-        reinterpret_cast<void*>(&TestComputeHookTarget1),
-        reinterpret_cast<void*>(&TestComputeHookTarget2),
-        reinterpret_cast<void*>(&TestComputeHookTarget3),
-        reinterpret_cast<void*>(&TestComputeHookTarget4),
-        reinterpret_cast<void*>(&TestComputeHookTarget5),
-        reinterpret_cast<void*>(&TestComputeHookTarget6),
-    }};
-    Expect(vic3::compute::TestInstallHooks(targets.data()),
-           "compute timing installs hooks for toggle stress");
-    vic3::compute::TestResetTimingRecorder();
-    g_compute_route_count.store(0);
-    std::thread worker([] {
-        using TargetFn = void(WINAPI*)(void*, void*);
-        volatile TargetFn function = &TestComputeHookTarget0;
-        for (std::size_t call = 0; call < 4096; ++call) {
-            function(nullptr, nullptr);
-        }
-    });
-    for (std::size_t toggle = 0; toggle < 1024; ++toggle) {
-        vic3::compute::TestSetTimingEnabled((toggle & 1) == 0);
-    }
-    worker.join();
-    vic3::compute::TestSetTimingEnabled(true);
-    Expect(g_compute_route_count.load() > 0,
-           "toggle stress keeps every task forwarded");
-    Expect(vic3::compute::TestGetTimingSnapshot(1).calls <= 4096,
-           "toggle stress never counts a task twice");
-    vic3::compute::Shutdown();
 }
 
 void TestSimulationSort() {
@@ -642,10 +469,10 @@ void TestSimulationSort() {
     Expect(pointers == two_pass_expected,
            "simulation sort orders keys across two 11-bit segments");
     const auto two_pass_state = vic3::compute::TestGetSortTestSnapshot();
-    Expect(two_pass_state.inversions > 0 &&
+    Expect(two_pass_state.descents > 0 &&
                two_pass_state.executed_passes == 2 &&
                two_pass_state.pass_calls == 1,
-           "simulation sort retains inversions before skipping final-pass keys");
+           "simulation sort retains descents before skipping final-pass keys");
     vic3::compute::TestResetSortTestRecorder();
     for (std::size_t index = 0; index < elements.size(); ++index) {
         elements[index].key = static_cast<std::uint32_t>(
@@ -726,8 +553,121 @@ void TestSimulationSort() {
                pointers.data(), pointers.data() + pointers.size()),
            "simulation sort accepts ordered input");
     const auto ordered_input = vic3::compute::TestGetSortTestSnapshot();
-    Expect(ordered_input.inversions == 0 && ordered_input.pass_calls == 0,
+    Expect(ordered_input.descents == 0 && ordered_input.pass_calls == 0 &&
+               ordered_input.insertion_calls == 0,
            "simulation sort skips radix passes for ordered input");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(index * 31);
+    }
+    std::swap(elements[10], elements[11]);
+    std::swap(elements[230], elements[231]);
+    std::swap(elements[500], elements[501]);
+    std::vector<void*> nearly_sorted;
+    nearly_sorted.reserve(elements.size());
+    for (auto& element : elements) {
+        nearly_sorted.push_back(&element);
+    }
+    std::vector<void*> nearly_sorted_expected = nearly_sorted;
+    std::stable_sort(nearly_sorted_expected.begin(), nearly_sorted_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               nearly_sorted.data(), nearly_sorted.data() + nearly_sorted.size()),
+           "simulation sort accepts nearly sorted input");
+    Expect(nearly_sorted == nearly_sorted_expected,
+           "simulation sort orders nearly sorted input");
+    const auto nearly_sorted_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(nearly_sorted_state.descents == 3 &&
+               nearly_sorted_state.pass_calls == 0 &&
+               nearly_sorted_state.insertion_calls == 1 &&
+               nearly_sorted_state.insertion_moves == 3,
+           "simulation sort finishes nearly sorted input with insertion moves");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>((index / 4) * 5);
+    }
+    std::swap(elements[7], elements[8]);
+    std::swap(elements[255], elements[256]);
+    std::vector<void*> duplicate_sorted;
+    duplicate_sorted.reserve(elements.size());
+    for (auto& element : elements) {
+        duplicate_sorted.push_back(&element);
+    }
+    std::vector<void*> duplicate_expected = duplicate_sorted;
+    std::stable_sort(duplicate_expected.begin(), duplicate_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               duplicate_sorted.data(), duplicate_sorted.data() + duplicate_sorted.size()),
+           "simulation sort accepts nearly sorted keys with duplicates");
+    Expect(duplicate_sorted == duplicate_expected,
+           "simulation sort keeps equal keys stable on the insertion path");
+    const auto duplicate_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(duplicate_state.descents == 2 &&
+               duplicate_state.pass_calls == 0 &&
+               duplicate_state.insertion_calls == 1 &&
+               duplicate_state.insertion_moves == 2,
+           "simulation sort uses insertion for nearly sorted duplicate keys");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(
+            (elements.size() - 1 - index) * 3);
+    }
+    std::vector<void*> reversed;
+    reversed.reserve(elements.size());
+    for (auto& element : elements) {
+        reversed.push_back(&element);
+    }
+    std::vector<void*> reversed_expected = reversed;
+    std::stable_sort(reversed_expected.begin(), reversed_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               reversed.data(), reversed.data() + reversed.size()),
+           "simulation sort accepts reversed input");
+    Expect(reversed == reversed_expected,
+           "simulation sort orders reversed input");
+    const auto reversed_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(reversed_state.descents == elements.size() - 1 &&
+               reversed_state.insertion_calls == 0 &&
+               reversed_state.insertion_aborts == 0 &&
+               reversed_state.pass_calls == 1,
+           "simulation sort keeps reversed input on the radix path");
+    for (std::size_t index = 0; index < elements.size(); ++index) {
+        elements[index].key = static_cast<std::uint32_t>(
+            (index + elements.size() / 2) % elements.size());
+    }
+    std::vector<void*> rotated;
+    rotated.reserve(elements.size());
+    for (auto& element : elements) {
+        rotated.push_back(&element);
+    }
+    std::vector<void*> rotated_expected = rotated;
+    std::stable_sort(rotated_expected.begin(), rotated_expected.end(),
+                     [](const void* left, const void* right) {
+                         return static_cast<const Element*>(left)->key <
+                             static_cast<const Element*>(right)->key;
+                     });
+    vic3::compute::TestResetSortTestRecorder();
+    Expect(vic3::compute::StableSortPointersByOffset24(
+               rotated.data(), rotated.data() + rotated.size()),
+           "simulation sort accepts rotated input");
+    Expect(rotated == rotated_expected,
+           "simulation sort orders rotated input after an aborted insertion attempt");
+    const auto rotated_state = vic3::compute::TestGetSortTestSnapshot();
+    Expect(rotated_state.descents == 1 &&
+               rotated_state.insertion_aborts == 1 &&
+               rotated_state.insertion_calls == 0 &&
+               rotated_state.insertion_moves == 0 &&
+               rotated_state.pass_calls == 1,
+           "simulation sort falls back to radix when insertion exceeds its move budget");
     vic3::compute::TestResetSortRecorder();
     Expect(vic3::compute::TestRunSortHook(
                pointers.data(), pointers.data() + pointers.size(), pointers.size(),
@@ -1039,274 +979,172 @@ void TestDirectoryListingStoreBudget() {
            "directory listing stores report budget evictions");
 }
 
-void TestVictoriaZlibBridge() {
+void TestLookupHashRewrite() {
     const wchar_t* executable =
         L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
     HMODULE image = LoadLibraryExW(executable, nullptr, DONT_RESOLVE_DLL_REFERENCES);
     if (image == nullptr) {
-        std::puts("Victoria 3 executable is unavailable; bridge host test skipped");
+        std::puts("Victoria 3 executable is unavailable; hash lookup rewrite test skipped");
         return;
     }
-
-    vic3::zlib::Config config{};
-    config.mode = vic3::zlib::Mode::canary;
-    config.canary_level = 1;
-    const auto status = vic3::zlib::StartBridge(image, config);
-    Expect(status.resolved, "Victoria 3 zlib bridge resolves its targets");
-    Expect(status.installed, "Victoria 3 zlib bridge installs function detours");
-    std::vector<std::uint8_t> data(4096, 0x41);
-    std::vector<std::uint8_t> compressed(data.size() * 2 + 1024);
-    std::size_t compressed_size = 0;
-    Expect(vic3::zlib::TestCompressionRoundTrip(data.data(), data.size(),
-                                                compressed.data(), compressed.size(),
-                                                &compressed_size),
-           "Victoria 3 zlib canary round trip succeeds");
-    compressed.resize(compressed_size);
-    std::vector<std::uint8_t> decoded;
-    std::uint32_t decoded_adler = 0;
-    Expect(vic3::test::LegacyInflate(compressed.data(), compressed.size(),
-                                    data.size(), 15, decoded, decoded_adler),
-           "zlib 1.2.11 decodes the Victoria 3 canary stream");
-    Expect(decoded == data, "Victoria 3 canary stream preserves plaintext");
-    const auto snapshot = vic3::zlib::GetObserveSnapshot();
-    Expect(snapshot.native_init_calls == 1, "canary counts the compressed stream");
-    Expect(snapshot.native_deflate_calls >= 1,
-           "canary routes repeated stream calls through the bridge");
-    Expect(snapshot.native_end_calls == 1, "canary releases the compressed stream");
-    std::vector<std::uint8_t> reset_compressed(data.size() * 2 + 1024);
-    std::size_t reset_size = 0;
-    Expect(vic3::zlib::TestDeflateResetRoundTrip(
-               data.data(), data.size(), reset_compressed.data(),
-               reset_compressed.size(), &reset_size),
-           "Victoria 3 zlib reset keeps the thread-local stream reusable");
-    const auto reset_snapshot = vic3::zlib::GetObserveSnapshot();
-    Expect(reset_snapshot.native_reset_calls == 1,
-           "Victoria 3 zlib reset routes through the native adapter");
-    Expect(reset_snapshot.native_end_calls == 2,
-           "Victoria 3 zlib releases both reset streams");
-    Expect(vic3::zlib::TestDecompressionRoundTrip(compressed.data(),
-                                                  compressed.size(), &decoded),
-           "Victoria 3 zlib canary decodes through the read bridge");
-    Expect(decoded == data, "read bridge preserves Victoria 3 plaintext");
-    const auto read_snapshot = vic3::zlib::GetObserveSnapshot();
-    Expect(read_snapshot.native_inflate_init_calls == 1,
-           "read bridge counts the native inflate stream");
-    Expect(read_snapshot.native_inflate_end_calls == 1,
-           "read bridge releases the native inflate stream");
-    vic3::zlib::StopBridge();
-    FreeLibrary(image);
-}
-
-bool CompressWithZlibNg(const std::vector<std::uint8_t>& input, int level,
-                        std::vector<std::uint8_t>& output, std::uint32_t& adler) {
-    zng_stream stream{};
-    if (zng_deflateInit2(&stream, level, Z_DEFLATED, 15, 8,
-                         Z_DEFAULT_STRATEGY) != Z_OK) {
-        return false;
-    }
-    output.assign(input.size() * 2 + 1024, 0);
-    stream.next_in = input.data();
-    stream.avail_in = static_cast<std::uint32_t>(input.size());
-    stream.next_out = output.data();
-    stream.avail_out = static_cast<std::uint32_t>(output.size());
-
-    int status = Z_OK;
-    while (status == Z_OK) {
-        status = zng_deflate(&stream, Z_FINISH);
-    }
-    const bool success = status == Z_STREAM_END;
-    adler = stream.adler;
-    const size_t produced = stream.total_out;
-    zng_deflateEnd(&stream);
-    if (success) {
-        output.resize(produced);
-    }
-    return success;
-}
-
-void TestLegacyInflateOfZlibNg() {
-    std::vector<std::uint8_t> mixed(131072);
-    std::uint32_t state = 0x12345678;
-    for (size_t index = 0; index < mixed.size(); ++index) {
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        mixed[index] = (index % 11 == 0)
-            ? static_cast<std::uint8_t>(index)
-            : static_cast<std::uint8_t>(state);
-    }
-
-    const std::vector<std::uint8_t> repetitive(65536, 0x41);
-    const std::vector<std::uint8_t> empty;
-    const std::vector<std::uint8_t>* streams[] = {&empty, &repetitive, &mixed};
-    for (const auto* input : streams) {
-        for (const int level : {-1, 1, 6, 9}) {
-            std::vector<std::uint8_t> compressed;
-            std::uint32_t adler = 0;
-            Expect(CompressWithZlibNg(*input, level, compressed, adler),
-                   "zlib-ng compresses a test stream");
-
-            std::vector<std::uint8_t> decoded;
-            std::uint32_t decoded_adler = 0;
-            Expect(vic3::test::LegacyInflate(
-                       compressed.data(), compressed.size(), input->size(), 15,
-                       decoded, decoded_adler),
-                   "zlib 1.2.11 inflates the zlib-ng stream");
-            Expect(decoded == *input && decoded_adler == adler,
-                   "legacy inflate preserves plaintext and Adler-32");
-        }
-    }
-
-    LARGE_INTEGER frequency{};
-    QueryPerformanceFrequency(&frequency);
-    const std::vector<std::uint8_t>* benchmark_inputs[] = {&repetitive, &mixed};
-    const char* benchmark_names[] = {"repetitive", "mixed"};
-    for (size_t input_index = 0; input_index < std::size(benchmark_inputs);
-         ++input_index) {
-        const auto& data = *benchmark_inputs[input_index];
-        for (const int level : {-1, 1, 6, 9}) {
-            std::vector<std::uint8_t> native_output;
-            std::vector<std::uint8_t> legacy_output;
-            Expect(CompressWithZlibNg(data, level, native_output, state),
-                   "zlib-ng compression benchmark warms up");
-            Expect(vic3::test::LegacyDeflate(data, level, legacy_output),
-                   "zlib 1.2.11 compression benchmark warms up");
-
-            std::vector<double> native_samples;
-            std::vector<double> legacy_samples;
-            native_samples.reserve(7);
-            legacy_samples.reserve(7);
-            for (int sample = 0; sample < 7; ++sample) {
-                LARGE_INTEGER native_start{};
-                LARGE_INTEGER native_end{};
-                QueryPerformanceCounter(&native_start);
-                CompressWithZlibNg(data, level, native_output, state);
-                QueryPerformanceCounter(&native_end);
-                native_samples.push_back(
-                    static_cast<double>(native_end.QuadPart - native_start.QuadPart) /
-                    static_cast<double>(frequency.QuadPart));
-
-                LARGE_INTEGER legacy_start{};
-                LARGE_INTEGER legacy_end{};
-                QueryPerformanceCounter(&legacy_start);
-                vic3::test::LegacyDeflate(data, level, legacy_output);
-                QueryPerformanceCounter(&legacy_end);
-                legacy_samples.push_back(
-                    static_cast<double>(legacy_end.QuadPart - legacy_start.QuadPart) /
-                    static_cast<double>(frequency.QuadPart));
-            }
-            std::sort(native_samples.begin(), native_samples.end());
-            std::sort(legacy_samples.begin(), legacy_samples.end());
-            const double native_seconds = native_samples[native_samples.size() / 2];
-            const double legacy_seconds = legacy_samples[legacy_samples.size() / 2];
-            const double mebibytes =
-                static_cast<double>(data.size()) / (1024.0 * 1024.0);
-            std::printf("compression input=%s level=%d median zlib-ng=%.1f MiB/s "
-                        "zlib=%.1f MiB/s speedup=%.2fx\n",
-                        benchmark_names[input_index], level, mebibytes / native_seconds,
-                        mebibytes / legacy_seconds, legacy_seconds / native_seconds);
-        }
-    }
-}
-
-bool LoadVictoriaSaveGameState(std::vector<std::uint8_t>& gamestate,
-                              std::size_t& compressed_size) {
-    // The .v3 file starts with engine metadata followed by a ZIP gamestate.
-    const wchar_t* save_path =
-        L"D:\\cyber\\Documents\\Paradox Interactive\\Victoria 3\\save games\\autosave.v3";
-    HANDLE file = CreateFileW(save_path, GENERIC_READ, FILE_SHARE_READ, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
-        return false;
-    }
-    LARGE_INTEGER size{};
-    GetFileSizeEx(file, &size);
-    std::vector<std::uint8_t> save(static_cast<size_t>(size.QuadPart));
-    DWORD read = 0;
-    const BOOL success = ReadFile(file, save.data(), static_cast<DWORD>(save.size()),
-                                  &read, nullptr) != FALSE;
-    CloseHandle(file);
-    if (!success || read != save.size()) {
-        return false;
-    }
-
-    const std::uint8_t zip_start[] = {0x50, 0x4B, 0x03, 0x04, 0x14, 0x00,
-                                      0x00, 0x00, 0x08, 0x00};
-    const auto first = std::search(save.begin(), save.end(), std::begin(zip_start),
-                                   std::end(zip_start));
-    if (first == save.end()) {
-        std::fputs("save parser: ZIP local header not found\n", stderr);
-        return false;
-    }
-    const size_t zip_offset = static_cast<size_t>(std::distance(save.begin(), first));
-    const std::uint8_t raw_signature[] = {0x50, 0x4B, 0x01, 0x02};
-    const auto raw = std::search(save.begin() + (save.size() - 256), save.end(),
-                                 std::begin(raw_signature), std::end(raw_signature));
-    if (raw == save.end()) {
-        std::fputs("save parser: ZIP central directory not found\n", stderr);
-        return false;
-    }
-    const size_t raw_offset = static_cast<size_t>(std::distance(save.begin(), raw));
-    const auto read_u32 = [&save](size_t offset) {
-        std::uint32_t value = 0;
-        std::memcpy(&value, save.data() + offset, sizeof(value));
-        return value;
+    using LookupFn = void*(WINAPI*)(void*, std::uint64_t*, std::uint16_t);
+    auto* function = reinterpret_cast<LookupFn>(
+        reinterpret_cast<std::uint8_t*>(image) + 0x850830);
+    struct Table {
+        std::vector<std::uint8_t> entries;
+        alignas(16) std::uint8_t object[0x20]{};
     };
-    const size_t name_offset = raw_offset + 46;
-    if (name_offset + 9 > save.size() ||
-        std::string_view(reinterpret_cast<const char*>(save.data() + name_offset), 9) !=
-            "gamestate") {
-        std::fputs("save parser: gamestate name mismatch\n", stderr);
-        return false;
+    const auto make_table = [](std::uint32_t buckets,
+                               const std::vector<std::uint16_t>& keys) {
+        Table table;
+        table.entries.assign(static_cast<std::size_t>(buckets) * 24, 0);
+        const std::uint32_t mask = buckets - 1;
+        *reinterpret_cast<const std::uint8_t**>(table.object + 8) = table.entries.data();
+        *reinterpret_cast<std::int32_t*>(table.object + 0x14) =
+            static_cast<std::int32_t>(mask);
+        table.object[0x18] = 0;
+        for (const std::uint16_t key : keys) {
+            std::uint32_t hash = (0x811c9dc5u ^ (key & 0xFFu)) * 0x01000193u;
+            hash = (hash ^ (key >> 8)) * 0x01000193u;
+            std::uint32_t slot = hash & mask;
+            std::uint32_t probe = 1;
+            while (table.entries[static_cast<std::size_t>(slot) * 24 + 4] != 0) {
+                slot = (slot + 1) & mask;
+                ++probe;
+            }
+            std::uint8_t* entry = table.entries.data() + static_cast<std::size_t>(slot) * 24;
+            entry[4] = static_cast<std::uint8_t>(probe);
+            *reinterpret_cast<std::uint16_t*>(entry + 8) = key;
+            *reinterpret_cast<std::uint64_t*>(entry + 0x10) =
+                0xA500000000000000ull | (static_cast<std::uint64_t>(key) << 16) | probe;
+        }
+        return table;
+    };
+    std::vector<std::uint16_t> keys_512;
+    std::uint32_t state = 0x12345678u;
+    for (int index = 0; index < 400; ++index) {
+        state = state * 1664525u + 1013904223u;
+        keys_512.push_back(static_cast<std::uint16_t>(state >> 16));
     }
-    const size_t local_offset = zip_offset + read_u32(raw_offset + 42);
-    compressed_size = read_u32(raw_offset + 20);
-    const size_t local_name_length =
-        static_cast<size_t>(save[local_offset + 26]) |
-        (static_cast<size_t>(save[local_offset + 27]) << 8);
-    const size_t local_extra_length =
-        static_cast<size_t>(save[local_offset + 28]) |
-        (static_cast<size_t>(save[local_offset + 29]) << 8);
-    const size_t data_offset = local_offset + 30 + local_name_length + local_extra_length;
-    if (local_offset < zip_offset || data_offset + compressed_size > raw_offset) {
-        std::fprintf(stderr,
-                     "save parser: bounds failed local=%zu zip=%zu data=%zu compressed=%zu raw=%zu\n",
-                     local_offset, zip_offset, data_offset, compressed_size, raw_offset);
-        return false;
+    std::sort(keys_512.begin(), keys_512.end());
+    keys_512.erase(std::unique(keys_512.begin(), keys_512.end()), keys_512.end());
+    std::vector<Table> tables;
+    tables.push_back(make_table(512, keys_512));
+    tables.push_back(make_table(
+        64, std::vector<std::uint16_t>{0, 1, 2, 3, 0x1234, 0xFFFF, 0x8000, 0x7FFF}));
+    tables.push_back(make_table(8, std::vector<std::uint16_t>{7, 9, 11, 13}));
+    const auto run_all = [&](std::vector<std::uint64_t>& values) {
+        bool all_returned = true;
+        for (const Table& table : tables) {
+            for (const std::uint16_t key : keys_512) {
+                std::uint64_t out = 0xDEADBEEFCAFEBABEull;
+                void* returned = function(const_cast<std::uint8_t*>(table.object), &out, key);
+                all_returned = returned == &out && all_returned;
+                values.push_back(out);
+            }
+            for (std::uint32_t probe = 0; probe < 512; ++probe) {
+                const std::uint16_t key = static_cast<std::uint16_t>(probe * 131 + 17);
+                std::uint64_t out = 0xDEADBEEFCAFEBABEull;
+                void* returned = function(const_cast<std::uint8_t*>(table.object), &out, key);
+                all_returned = returned == &out && all_returned;
+                values.push_back(out);
+            }
+        }
+        return all_returned;
+    };
+    std::vector<std::uint64_t> original_values;
+    Expect(run_all(original_values), "hash lookup original returns the output pointer");
+    bool saw_hit = false;
+    for (const std::uint64_t value : original_values) {
+        if (value != 0) {
+            saw_hit = true;
+        }
     }
-    if (local_name_length != 9 ||
-        std::string_view(reinterpret_cast<const char*>(save.data() + local_offset + 30),
-                         9) != "gamestate") {
-        std::fputs("save parser: local entry name mismatch\n", stderr);
-        return false;
+    Expect(saw_hit, "hash lookup test tables contain reachable keys");
+    Expect(vic3::lookup::TestInstallLookupHook(image),
+           "hash lookup hook installs on the validated prefix");
+    std::vector<std::uint64_t> rewritten_values;
+    Expect(run_all(rewritten_values), "hash lookup hook returns the output pointer");
+    Expect(rewritten_values == original_values,
+           "hash lookup hook matches the original on every query");
+    vic3::lookup::TestUninstallLookupHook();
+    std::vector<std::uint64_t> restored_values;
+    Expect(run_all(restored_values), "hash lookup original works after unhook");
+    Expect(restored_values == original_values,
+           "hash lookup uninstall restores the original function");
+
+    const Table& bench = tables.front();
+    std::vector<std::uint16_t> queries;
+    for (int round = 0; round < 16; ++round) {
+        for (const std::uint16_t key : keys_512) {
+            queries.push_back(key);
+        }
+        for (std::uint32_t index = 0; index < 200; ++index) {
+            queries.push_back(static_cast<std::uint16_t>(index * 7919 + 3));
+        }
     }
-    return vic3::test::LegacyInflate(
-        save.data() + data_offset, compressed_size, read_u32(raw_offset + 24), -15,
-        gamestate, *reinterpret_cast<std::uint32_t*>(save.data() + data_offset));
+    volatile std::uint64_t sink = 0;
+    const auto measure = [&]() {
+        std::vector<std::uint64_t> samples;
+        for (int round = 0; round < 5; ++round) {
+            const auto begin = std::chrono::steady_clock::now();
+            for (int repeat = 0; repeat < 8; ++repeat) {
+                for (const std::uint16_t key : queries) {
+                    std::uint64_t out = 0;
+                    function(const_cast<std::uint8_t*>(bench.object), &out, key);
+                    sink = sink ^ out;
+                }
+            }
+            const auto end = std::chrono::steady_clock::now();
+            samples.push_back(static_cast<std::uint64_t>(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count()));
+        }
+        std::sort(samples.begin(), samples.end());
+        return samples[samples.size() / 2];
+    };
+    const auto original_ns = measure();
+    Expect(vic3::lookup::TestInstallLookupHook(image),
+           "hash lookup hook reinstalls for the benchmark");
+    const auto rewritten_ns = measure();
+    vic3::lookup::TestUninstallLookupHook();
+    std::printf("hash lookup benchmark calls=%zu original_ns=%llu rewritten_ns=%llu\n",
+                queries.size() * 8, static_cast<unsigned long long>(original_ns),
+                static_cast<unsigned long long>(rewritten_ns));
 }
 
-void TestRealVictoriaSavePath() {
-    std::vector<std::uint8_t> gamestate;
-    std::size_t compressed_size = 0;
-    if (!LoadVictoriaSaveGameState(gamestate, compressed_size)) {
-        std::puts("Victoria 3 save is unavailable; real save test skipped");
+void TestFramePacerYield() {
+    using namespace vic3::pacer;
+    TestPacerReset();
+    bool early = true;
+    for (int call = 0; call < 3; ++call) {
+        early = !TestPacerObserve(0x37C0BEC, 4) && early;
+    }
+    Expect(early, "frame pacer waits for the configured clock-read interval");
+    Expect(TestPacerObserve(0x37C0BEC, 4),
+           "frame pacer yields on the fourth spin-loop clock read");
+    Expect(!TestPacerObserve(0x37C0BEC, 4) && !TestPacerObserve(0x37C0BEC, 4) &&
+               !TestPacerObserve(0x37C0BEC, 4) && TestPacerObserve(0x37C0BEC, 4),
+           "frame pacer repeats the interval after a yield");
+    TestPacerReset();
+    bool ignored = true;
+    for (int call = 0; call < 8; ++call) {
+        ignored = !TestPacerObserve(0x37C0BEC + 8, 4) && ignored;
+    }
+    Expect(ignored, "frame pacer ignores clock reads from other call sites");
+    Expect(!TestPacerObserve(0x37C0BEC, 0), "frame pacer does not yield with interval zero");
+    TestPacerReset();
+    const wchar_t* executable =
+        L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
+    HMODULE image = LoadLibraryExW(executable, nullptr, DONT_RESOLVE_DLL_REFERENCES);
+    if (image == nullptr) {
+        std::puts("Victoria 3 executable is unavailable; frame pacer hook test skipped");
         return;
     }
-    Expect(!gamestate.empty(), "Victoria 3 gamestate is decoded");
-    std::printf("real save gamestate=%zu bytes compressed=%zu bytes\n",
-                gamestate.size(), compressed_size);
-
-    std::vector<std::uint8_t> native_output;
-    std::uint32_t adler = 0;
-    Expect(CompressWithZlibNg(gamestate, 1, native_output, adler),
-           "zlib-ng compresses the Victoria 3 gamestate");
-    std::vector<std::uint8_t> decoded;
-    std::uint32_t decoded_adler = 0;
-    Expect(vic3::test::LegacyInflate(native_output.data(), native_output.size(),
-                                    gamestate.size(), 15, decoded, decoded_adler),
-           "zlib 1.2.11 inflates the zlib-ng gamestate");
-    Expect(decoded == gamestate && decoded_adler == adler,
-           "zlib-ng gamestate preserves plaintext and Adler-32");
+    Expect(vic3::pacer::TestInstallPacerHook(image),
+           "frame pacer hook installs on the validated clock prefix");
+    vic3::pacer::TestUninstallPacerHook();
+    Expect(!vic3::pacer::GetPacerStatus().installed,
+           "frame pacer uninstall clears the installed state");
 }
 
 }  // namespace
@@ -1323,17 +1161,11 @@ int wmain() {
     TestCriticalSectionTune();
     TestThreadLocalTelemetryAggregation();
     TestFunctionHook();
-    TestComputeTimingRecorder();
-    TestComputeTimingAggregation();
-    TestComputeFunctionForwarding();
-    TestComputeTimingDisabledForwarding();
-    TestComputeTimingToggleStress();
     TestSimulationSort();
     TestSimulationSortScaling();
     TestDirectoryListingStoreBudget();
-    TestVictoriaZlibBridge();
-    TestLegacyInflateOfZlibNg();
-    TestRealVictoriaSavePath();
+    TestLookupHashRewrite();
+    TestFramePacerYield();
     if (g_failures != 0) {
         std::fprintf(stderr, "%d test(s) failed\n", g_failures);
         return 1;

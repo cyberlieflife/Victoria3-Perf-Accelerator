@@ -26,6 +26,10 @@ constexpr std::size_t kSegmentCount = std::size_t{1} << kSegmentBits;
 constexpr std::size_t kSegmentMask = kSegmentCount - 1;
 constexpr std::uint32_t kMaxSortedElements = 1u << 20;
 constexpr std::size_t kRadixMinimumElements = 512;
+// Bounded insertion sort handles cheap near-sorted inputs without radix passes.
+constexpr std::size_t kInsertionSortMaxElements = 65536;
+constexpr std::size_t kInsertionSortDescentsDivisor = 32;
+constexpr std::size_t kInsertionSortMoveBudgetPerElement = 2;
 constexpr std::size_t kLargeSortedElements = 65536;
 constexpr std::size_t kDefaultWorkspaceBudget = 64u << 20;
 constexpr std::size_t kPointerBuffersPerSort = 3;
@@ -51,8 +55,11 @@ struct State {
     std::uint64_t radix_calls = 0;
     std::uint64_t executed_passes = 0;
     std::uint64_t changed_bits = 0;
-    std::uint64_t inversions = 0;
+    std::uint64_t descents = 0;
     std::uint64_t final_copies = 0;
+    std::uint64_t insertion_calls = 0;
+    std::uint64_t insertion_moves = 0;
+    std::uint64_t insertion_aborts = 0;
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> elements{0};
     std::atomic<std::uint64_t> fallbacks{0};
@@ -133,10 +140,7 @@ void SortPointers(void** begin, void** end) {
         g_temporary_keys.resize(count);
     }
     std::uint32_t changed_bits = 0;
-#ifdef VIC3_PERF_TESTING
-    std::uint64_t inversions = 0;
-    bool ordered = true;
-#endif
+    std::uint64_t descents = 0;
     const std::uint32_t reference_key = SortKey(begin[0]);
     std::uint32_t previous_key = reference_key;
     g_sorted_keys[0] = reference_key;
@@ -144,24 +148,60 @@ void SortPointers(void** begin, void** end) {
         const std::uint32_t key = SortKey(begin[index]);
         g_sorted_keys[index] = key;
         changed_bits |= reference_key ^ key;
-#ifdef VIC3_PERF_TESTING
         if (previous_key > key) {
-            ++inversions;
-            ordered = false;
+            ++descents;
         }
-#endif
         previous_key = key;
     }
 #ifdef VIC3_PERF_TESTING
-    g_state.inversions += inversions;
-    if (ordered) {
-        return;
-    }
-#else
-    if (previous_key == reference_key && changed_bits == 0) {
-        return;
-    }
+    g_state.descents += descents;
 #endif
+    // Non-decreasing keys are already in the stable result order.
+    if (descents == 0) {
+        return;
+    }
+    // A few descents may still hide many moves, so the insertion attempt is budgeted.
+    if (count <= kInsertionSortMaxElements &&
+        descents <= count / kInsertionSortDescentsDivisor + 1) {
+        const std::size_t move_budget =
+            count * kInsertionSortMoveBudgetPerElement;
+        std::size_t moves = 0;
+        bool completed = true;
+        for (std::size_t index = 1; index < count; ++index) {
+            const std::uint32_t key = g_sorted_keys[index];
+            void* value = begin[index];
+            std::size_t position = index;
+            while (position > 0 && g_sorted_keys[position - 1] > key) {
+                if (moves >= move_budget) {
+                    completed = false;
+                    break;
+                }
+                g_sorted_keys[position] = g_sorted_keys[position - 1];
+                begin[position] = begin[position - 1];
+                ++moves;
+                --position;
+            }
+            g_sorted_keys[position] = key;
+            begin[position] = value;
+            if (!completed) {
+                break;
+            }
+        }
+        if (completed) {
+#ifdef VIC3_PERF_TESTING
+            ++g_state.insertion_calls;
+            g_state.insertion_moves += moves;
+#endif
+            return;
+        }
+        // The abandoned prefix remains a stable permutation; rebuild keys for radix.
+#ifdef VIC3_PERF_TESTING
+        ++g_state.insertion_aborts;
+#endif
+        for (std::size_t index = 0; index < count; ++index) {
+            g_sorted_keys[index] = SortKey(begin[index]);
+        }
+    }
     std::array<std::size_t, kMaximumRadixPasses> active_segments{};
     std::size_t passes = 0;
     for (std::size_t segment = 0; segment < kMaximumRadixPasses; ++segment) {
@@ -476,8 +516,9 @@ SortSnapshot TestGetSortSnapshot() {
 SortTestSnapshot TestGetSortTestSnapshot() {
     return SortTestSnapshot{
         g_state.radix_passes, g_state.radix_calls,
-        g_state.executed_passes, g_state.changed_bits, g_state.inversions,
-        g_state.final_copies};
+        g_state.executed_passes, g_state.changed_bits, g_state.descents,
+        g_state.final_copies, g_state.insertion_calls,
+        g_state.insertion_moves, g_state.insertion_aborts};
 }
 
 void TestResetSortTestRecorder() {
@@ -485,8 +526,11 @@ void TestResetSortTestRecorder() {
     g_state.radix_calls = 0;
     g_state.executed_passes = 0;
     g_state.changed_bits = 0;
-    g_state.inversions = 0;
+    g_state.descents = 0;
     g_state.final_copies = 0;
+    g_state.insertion_calls = 0;
+    g_state.insertion_moves = 0;
+    g_state.insertion_aborts = 0;
 }
 
 }  // namespace vic3::compute
