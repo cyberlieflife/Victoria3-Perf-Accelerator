@@ -28,4 +28,6 @@ bool TestPacerObserve(std::uint32_t caller_rva, std::uint32_t interval);
 
 void TestPacerReset();
 
+bool TestPacerConvert(std::uint64_t count, std::uint64_t frequency, std::uint64_t& nanoseconds);
+
 }  // namespace vic3::pacer

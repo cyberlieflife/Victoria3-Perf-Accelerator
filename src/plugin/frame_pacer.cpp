@@ -31,6 +31,7 @@ struct State {
     PacerStatus status{};
     ClockFunction original = nullptr;
     std::uintptr_t image_base = 0;
+    std::uint64_t cached_frequency = 0;
 };
 
 State g_state{};
@@ -49,9 +50,32 @@ bool ObserveYield(std::uint32_t caller_rva, std::uint32_t interval) {
     return true;
 }
 
-// Forwards the clock read and yields only when the caller is the frame-limiter spin loop.
+// Caches the invariant QPF value: at 10 MHz a counter tick is exactly 100 ns.
+bool ConvertFast(std::uint64_t count, std::uint64_t frequency, std::uint64_t& nanoseconds) {
+    if (frequency != 10000000ull) {
+        return false;
+    }
+    nanoseconds = count * 100ull;
+    return true;
+}
+
+// Reads the cached-frequency clock and yields only when the caller is the frame-limiter spin loop.
 void* WINAPI HookClock(void* out) {
-    void* const result = g_state.original(out);
+    std::uint64_t converted = 0;
+    void* result = nullptr;
+    if (out != nullptr && g_state.cached_frequency == 10000000ull) {
+        LARGE_INTEGER counter{};
+        QueryPerformanceCounter(&counter);
+        if (ConvertFast(static_cast<std::uint64_t>(counter.QuadPart),
+                        g_state.cached_frequency, converted)) {
+            *static_cast<std::uint64_t*>(out) = converted;
+            result = out;
+        } else {
+            result = g_state.original(out);
+        }
+    } else {
+        result = g_state.original(out);
+    }
     const auto returned = reinterpret_cast<std::uintptr_t>(_ReturnAddress());
     const std::uintptr_t delta = returned - g_state.image_base;
     if (delta < 0x100000000ull &&
@@ -79,6 +103,9 @@ bool InstallOn(std::uint8_t* base) {
         return false;
     }
     g_state.image_base = reinterpret_cast<std::uintptr_t>(base);
+    LARGE_INTEGER frequency{};
+    g_state.cached_frequency = QueryPerformanceFrequency(&frequency) && frequency.QuadPart > 0
+        ? static_cast<std::uint64_t>(frequency.QuadPart) : 0;
     if (!g_hook.Enable()) {
         g_hook.Uninstall();
         g_state.original = nullptr;
@@ -122,6 +149,7 @@ void ShutdownPacer() {
     g_state.status = {};
     g_state.original = nullptr;
     g_state.image_base = 0;
+    g_state.cached_frequency = 0;
 }
 
 bool TestInstallPacerHook(void* image_base) {
@@ -147,6 +175,10 @@ bool TestPacerObserve(std::uint32_t caller_rva, std::uint32_t interval) {
 
 void TestPacerReset() {
     g_clock_calls = 0;
+}
+
+bool TestPacerConvert(std::uint64_t count, std::uint64_t frequency, std::uint64_t& nanoseconds) {
+    return ConvertFast(count, frequency, nanoseconds);
 }
 
 }  // namespace vic3::pacer

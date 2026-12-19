@@ -1133,6 +1133,12 @@ void TestFramePacerYield() {
     Expect(ignored, "frame pacer ignores clock reads from other call sites");
     Expect(!TestPacerObserve(0x37C0BEC, 0), "frame pacer does not yield with interval zero");
     TestPacerReset();
+    std::uint64_t nanoseconds = 0;
+    Expect(TestPacerConvert(123456789ull, 10000000ull, nanoseconds) &&
+               nanoseconds == 12345678900ull,
+           "frame pacer caches the 10 MHz counter scale as ticks times 100 ns");
+    Expect(!TestPacerConvert(0x1234ull, 24000000ull, nanoseconds),
+           "frame pacer leaves non-10 MHz frequencies on the original clock");
     const wchar_t* executable =
         L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
     HMODULE image = LoadLibraryExW(executable, nullptr, DONT_RESOLVE_DLL_REFERENCES);
