@@ -27,25 +27,18 @@ def require_profile_defaults(root: Path) -> dict[str, int]:
         ("general", "enabled"): 1,
         ("process", "timer_resolution"): 1,
         ("process", "power_throttling"): 1,
-        ("process", "steer_worker_threads"): 1,
-        ("process", "core_class_affinity"): 1,
-        ("process", "hard_affinity"): 1,
-        ("process", "tune_task_execution"): 1,
-        ("process", "normal_thread_above_normal"): 1,
-        ("process", "lower_background_priority"): 1,
-        ("loading", "file_attribute_cache"): 1,
-        ("loading", "sequential_read_hint"): 1,
-        ("loading", "directory_miss_cache"): 1,
-        ("loading", "directory_listing_cache"): 1,
-        ("loading", "large_fetch_hint"): 1,
-        ("compression", "observe"): 1,
-        ("compression", "canary"): 1,
-        ("compression", "bridge_deflate"): 1,
-        ("compression", "bridge_inflate"): 1,
-        ("simulation", "compute_timing"): 1,
+        ("process", "steer_worker_threads"): 0,
+        ("process", "lower_background_priority"): 0,
+        ("process", "critical_section_spin_count"): 0,
+        ("loading", "file_attribute_cache"): 0,
+        ("loading", "sequential_read_hint"): 0,
+        ("loading", "directory_miss_cache"): 0,
+        ("loading", "directory_listing_cache"): 0,
+        ("loading", "large_fetch_hint"): 0,
         ("simulation", "stable_sort"): 1,
-        ("simulation", "stable_sort_telemetry"): 1,
-        ("telemetry", "sync_counters"): 1,
+        ("simulation", "stable_sort_telemetry"): 0,
+        ("simulation", "hash_lookup"): 0,
+        ("simulation", "frame_pacer_yield_interval"): 0,
     }
     actual = {
         key: profile.getint(key[0], key[1])
@@ -57,9 +50,7 @@ def require_profile_defaults(root: Path) -> dict[str, int]:
             for (section, key), value in actual.items()
             if value != expected[(section, key)]
         }
-        raise ValueError(f"performance defaults are not enabled: {mismatches}")
-    if profile.getint("compression", "canary_level") != 1:
-        raise ValueError("compression canary must target the verified level")
+        raise ValueError(f"shipped defaults do not match the safe profile: {mismatches}")
     return {
         f"{section}.{key}": value
         for (section, key), value in actual.items()
@@ -93,6 +84,17 @@ def main() -> int:
     bits = int(require(r"kSegmentBits = (\d+);", source, "segment bits").group(1))
     minimum = int(require(
         r"kRadixMinimumElements = (\d+);", source, "radix threshold"
+    ).group(1))
+    insertion_elements = int(require(
+        r"kInsertionSortMaxElements = (\d+);", source, "insertion element limit"
+    ).group(1))
+    insertion_divisor = int(require(
+        r"kInsertionSortDescentsDivisor = (\d+);", source,
+        "insertion descent divisor"
+    ).group(1))
+    insertion_budget = int(require(
+        r"kInsertionSortMoveBudgetPerElement = (\d+);", source,
+        "insertion move budget"
     ).group(1))
     passes = int(require(
         r"kMaximumRadixPasses = (\d+);", source, "maximum radix passes"
@@ -130,13 +132,17 @@ def main() -> int:
     for key, value in (
         ("main_thread_p_core", "false"),
         ("main_thread_above_normal", "false"),
-        ("hard_affinity", "true"),
-        ("normal_thread_above_normal", "true"),
-        ("observe", "true"),
-        ("canary", "true"),
-        ("compute_timing", "true"),
-        ("stable_sort_telemetry", "true"),
-        ("sync_counters", "true"),
+        ("lower_background_priority", "false"),
+        ("steer_worker_threads", "false"),
+        ("file_attribute_cache", "false"),
+        ("sequential_read_hint", "false"),
+        ("directory_miss_cache", "false"),
+        ("directory_listing_cache", "false"),
+        ("large_fetch_hint", "false"),
+        ("stable_sort_telemetry", "false"),
+        ("stable_sort", "true"),
+        ("hash_lookup", "false"),
+        ("frame_pacer_yield_interval", "0"),
     ):
         require(
             rf'L"{key}", {value}',
@@ -145,11 +151,24 @@ def main() -> int:
         )
 
     defaults = require_profile_defaults(args.root)
+    lookup_source = read(args.root, "src/plugin/simulation_lookup.cpp")
+    require(r"kTargetRva = 0x850830;", lookup_source, "hash lookup target RVA")
+    require(r"kDefaultSlotRva = 0x46B3A70;", lookup_source, "hash lookup default slot RVA")
+    require(r"hash_lookup = 0", read(args.root, "config/vic3_perf_accel.ini"),
+            "hash lookup shipped default")
+    pacer_source = read(args.root, "src/plugin/frame_pacer.cpp")
+    require(r"kClockRva = 0x682060;", pacer_source, "frame pacer clock RVA")
+    require(r"kSpinClockReturnRva = 0x37C0BEC;", pacer_source, "frame pacer return RVA")
+    require(r"frame_pacer_yield_interval = 0", read(args.root, "config/vic3_perf_accel.ini"),
+            "frame pacer shipped default")
     print(json.dumps({
         "version": version,
         "radix_bits": bits,
         "radix_passes": passes,
         "radix_minimum": minimum,
+        "insertion_max_elements": insertion_elements,
+        "insertion_descents_divisor": insertion_divisor,
+        "insertion_move_budget_per_element": insertion_budget,
         "replacements": replacements,
         "enabled_defaults": len(defaults),
     }, ensure_ascii=False))

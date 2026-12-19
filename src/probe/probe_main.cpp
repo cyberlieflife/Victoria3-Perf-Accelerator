@@ -1,6 +1,5 @@
 #include "common/pe_image.h"
 #include "common/win32_utils.h"
-#include "vic3/zlib_resolver.h"
 
 #include <windows.h>
 
@@ -149,7 +148,7 @@ bool InspectTasks(const void* mapped, const vic3::pe::ModuleInfo& image, LONGLON
 }
 
 void PrintUsage() {
-    std::puts("usage: vic3_probe [--exe path] [--game-root path] [--zlib] [--simulation]");
+    std::puts("usage: vic3_probe [--exe path] [--game-root path] [--simulation]");
 }
 
 }  // namespace
@@ -157,7 +156,6 @@ void PrintUsage() {
 int wmain(int argc, wchar_t** argv) {
     std::wstring exe_path = L"D:\\Steam\\steamapps\\common\\Victoria 3\\binaries\\victoria3.exe";
     std::wstring game_root = L"D:\\Steam\\steamapps\\common\\Victoria 3";
-    bool resolve_zlib = false;
     bool simulation = false;
     for (int index = 1; index < argc; ++index) {
         if (std::wstring(argv[index]) == L"--exe" && index + 1 < argc) {
@@ -166,8 +164,6 @@ int wmain(int argc, wchar_t** argv) {
             game_root = argv[++index];
         } else if (std::wstring(argv[index]) == L"--simulation") {
             simulation = true;
-        } else if (std::wstring(argv[index]) == L"--zlib") {
-            resolve_zlib = true;
         } else {
             PrintUsage();
             return 2;
@@ -230,22 +226,6 @@ int wmain(int argc, wchar_t** argv) {
         std::puts("simulation: task validation failed");
         ++unresolved;
     }
-    if (resolve_zlib) {
-        std::puts("[zlib_functions]");
-        const auto resolutions = vic3::zlib::ResolveFunctions(mapped, false);
-        for (const auto& resolution : resolutions) {
-            if (!resolution.Resolved()) {
-                ++unresolved;
-            }
-            std::printf("%s expected_size=%u candidates=%zu", resolution.name.c_str(),
-                        resolution.expected_size, resolution.rvas.size());
-            for (const std::uint32_t rva : resolution.rvas) {
-                std::printf(" rva=0x%X", rva);
-            }
-            std::puts(resolution.Resolved() ? " status=resolved" : " status=unresolved");
-        }
-    }
-
     UnmapViewOfFile(mapped);
     CloseHandle(mapping);
     CloseHandle(file);

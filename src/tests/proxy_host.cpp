@@ -1,8 +1,6 @@
 #include "common/win32_utils.h"
-#include "plugin/simulation_compute.h"
 #include "plugin/simulation_sort.h"
 #include "plugin/telemetry.h"
-#include "vic3/zlib_observe.h"
 
 #include <windows.h>
 #include <winver.h>
@@ -250,7 +248,7 @@ bool CheckTelemetry() {
     get_telemetry(&after);
     std::printf(
         "telemetry attribute=%llu/%llu directory=%llu/%llu listing=%llu/%llu/%llu "
-        "sequential=%llu large_fetch=%llu sync=%llu/%llu\n",
+        "sequential=%llu large_fetch=%llu\n",
         static_cast<unsigned long long>(after.attribute_cache_hits),
         static_cast<unsigned long long>(after.attribute_cache_misses),
         static_cast<unsigned long long>(after.directory_miss_hits),
@@ -259,44 +257,22 @@ bool CheckTelemetry() {
         static_cast<unsigned long long>(after.directory_listing_stores),
         static_cast<unsigned long long>(after.directory_listing_fallbacks),
         static_cast<unsigned long long>(after.sequential_read_hints),
-        static_cast<unsigned long long>(after.large_fetch_hints),
-        static_cast<unsigned long long>(after.critical_section_entries),
-        static_cast<unsigned long long>(after.switch_thread_calls));
-    const bool base_counters =
-        after.attribute_cache_hits != 0 && after.attribute_cache_misses != 0 &&
-        after.directory_miss_hits != 0 && after.directory_miss_misses != 0 &&
-        after.directory_listing_hits != 0 && after.directory_listing_stores != 0 &&
-        after.sequential_read_hints != 0 && after.large_fetch_hints != 0;
-    const bool sync_enabled = before.critical_section_entries != 0;
-    const bool sync_progress =
-        after.critical_section_entries > before.critical_section_entries &&
-        after.switch_thread_calls > before.switch_thread_calls;
-    return base_counters && (!sync_enabled || sync_progress);
-}
+        static_cast<unsigned long long>(after.large_fetch_hints));
 
-bool CheckCompressionTelemetry() {
-    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
-    if (plugin == nullptr) {
-        return false;
+    // The shipped profile bypasses the I/O hooks, so no counter may move.
+    const bool untouched =
+        before.attribute_cache_hits == 0 && before.attribute_cache_misses == 0 &&
+        before.directory_miss_hits == 0 && before.directory_miss_misses == 0 &&
+        before.directory_listing_hits == 0 && before.directory_listing_stores == 0 &&
+        before.sequential_read_hints == 0 && before.large_fetch_hints == 0 &&
+        after.attribute_cache_hits == 0 && after.attribute_cache_misses == 0 &&
+        after.directory_miss_hits == 0 && after.directory_miss_misses == 0 &&
+        after.directory_listing_hits == 0 && after.directory_listing_stores == 0 &&
+        after.sequential_read_hints == 0 && after.large_fetch_hints == 0;
+    if (!untouched) {
+        std::fputs("disabled hooks recorded telemetry in the shipped profile\n", stderr);
     }
-    using GetFn = void(WINAPI*)(vic3::zlib::ObserveSnapshot*);
-    const auto get = reinterpret_cast<GetFn>(
-        GetProcAddress(plugin, "Vic3PerfGetCompressionTelemetry"));
-    if (get == nullptr) {
-        return false;
-    }
-    vic3::zlib::ObserveSnapshot snapshot{};
-    get(&snapshot);
-    std::printf("compression mode=%u init=%llu deflate=%llu reset=%llu end=%llu "
-                "first=%d/%d/%d\n",
-                static_cast<unsigned>(snapshot.mode),
-                static_cast<unsigned long long>(snapshot.init_calls),
-                static_cast<unsigned long long>(snapshot.deflate_calls),
-                static_cast<unsigned long long>(snapshot.reset_calls),
-                static_cast<unsigned long long>(snapshot.end_calls),
-                snapshot.first_level, snapshot.first_window_bits,
-                snapshot.first_strategy);
-    return true;
+    return untouched;
 }
 
 struct WorkerProbeContext {
@@ -339,8 +315,8 @@ bool CheckSchedulerTelemetry() {
     std::fflush(stdout);
     std::fprintf(stderr, "scheduler flags=%u cap=%u\n", before_flags, before_cap);
     if ((before_flags & 2u) == 0) {
-        std::fputs("scheduler create hook is not initialized\n", stderr);
-        return false;
+        std::puts("scheduler hooks disabled by the shipped profile");
+        return true;
     }
     if ((before_flags & 4u) == 0) {
         std::fputs("scheduler description hook is unavailable\n", stderr);
@@ -446,38 +422,10 @@ bool CheckCriticalSectionTune() {
                 spin_count, flags,
                 static_cast<unsigned long long>(before),
                 static_cast<unsigned long long>(after));
+    if (spin_count == 0) {
+        return flags == 0 && before == 0 && after == 0;
+    }
     return spin_count != 0 && (flags & 7u) == 7u && after > before;
-}
-
-bool CheckComputeTelemetry() {
-    HMODULE plugin = GetModuleHandleW(L"vic3_perf_accel.dll");
-    if (plugin == nullptr) {
-        return false;
-    }
-    using GetFlagsFn = uint32_t(WINAPI*)();
-    using GetHooksFn = uint32_t(WINAPI*)();
-    using GetTaskFn = void(WINAPI*)(uint32_t, vic3::compute::TaskSnapshot*);
-    const auto get_flags = reinterpret_cast<GetFlagsFn>(
-        GetProcAddress(plugin, "Vic3PerfGetComputeFlags"));
-    const auto get_hooks = reinterpret_cast<GetHooksFn>(
-        GetProcAddress(plugin, "Vic3PerfGetComputeInstalledHooks"));
-    const auto get_task = reinterpret_cast<GetTaskFn>(
-        GetProcAddress(plugin, "Vic3PerfGetComputeTaskSnapshot"));
-    if (get_flags == nullptr || get_hooks == nullptr || get_task == nullptr) {
-        return false;
-    }
-    vic3::compute::TaskSnapshot snapshot{};
-    get_task(1, &snapshot);
-    if (get_hooks() == 1) {
-        std::fputs("compute timing is unsupported on the test host\n", stderr);
-    }
-    std::printf("compute flags=%u hooks=%u calls=%llu max_ns=%llu\n",
-                get_flags(), get_hooks(),
-                static_cast<unsigned long long>(snapshot.calls),
-                static_cast<unsigned long long>(snapshot.max_ns));
-    const uint32_t flags = get_flags();
-    return (flags & 1u) == 0 ||
-        ((flags & 2u) != 0 && get_hooks() == 7 && snapshot.calls > 0);
 }
 
 bool CheckSortTelemetry() {
@@ -548,17 +496,11 @@ int wmain() {
             if (!CheckTelemetry()) {
                 return 5;
             }
-            if (!CheckCompressionTelemetry()) {
-                return 7;
-            }
             if (!CheckSchedulerTelemetry()) {
                 return 8;
             }
             if (!CheckCriticalSectionTune()) {
                 return 9;
-            }
-            if (!CheckComputeTelemetry()) {
-                return 10;
             }
             if (!CheckSortTelemetry()) {
                 return 11;

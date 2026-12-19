@@ -16,8 +16,6 @@ struct Snapshot {
     std::uint64_t directory_listing_fallbacks;
     std::uint64_t sequential_read_hints;
     std::uint64_t large_fetch_hints;
-    std::uint64_t critical_section_entries;
-    std::uint64_t switch_thread_calls;
 };
 
 void RecordAttributeHit();
@@ -37,10 +35,6 @@ void RecordDirectoryListingFallback();
 void RecordSequentialReadHint();
 
 void RecordLargeFetchHint();
-
-void RecordCriticalSectionEntry();
-
-void RecordSwitchThreadCall();
 
 Snapshot GetSnapshot();
 
